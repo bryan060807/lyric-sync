@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Youtube, Loader2, CheckCircle2, Share2 } from 'lucide-react';
+import { Download, Youtube, Loader2, CheckCircle2, Share2, AlertTriangle } from 'lucide-react';
 import { ProjectSettings } from '../types';
 
 interface ExportModalProps {
@@ -39,11 +39,24 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
   };
 
   const handleDownload = () => {
-    const blob = new Blob(['Mock video data for preview purposes'], { type: 'video/mp4' });
+    const report = [
+      'LyricSync Pro export preview',
+      '',
+      'A real video renderer has not been implemented yet.',
+      'The previous version downloaded placeholder text with an .mp4 extension, which media players treated as a broken or empty video file.',
+      '',
+      `Resolution: ${settings.resolution}`,
+      `Aspect ratio: ${settings.aspectRatio}`,
+      'Target format: MP4 (H.264) after renderer implementation',
+      '',
+      'Next implementation step: add a browser canvas/MediaRecorder export path or a server-side FFmpeg render pipeline.',
+    ].join('\n');
+
+    const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lyric-video-${Date.now()}.mp4`;
+    a.download = `lyric-sync-export-preview-${Date.now()}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -54,12 +67,12 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
     try {
       if (navigator.share) {
         await navigator.share({
-          title: 'My Lyric Video',
-          text: 'Check out my new lyric video created with Lyric Studio!',
+          title: 'My Lyric Video Project',
+          text: 'Check out my lyric video project created with LyricSync Pro!',
           url: window.location.href,
         });
       } else {
-        alert('Sharing is not supported on this browser. Your video is ready to be shared manually!');
+        alert('Sharing is not supported on this browser. Your project can still be shared manually.');
       }
     } catch (error) {
       console.log('Error sharing:', error);
@@ -72,7 +85,7 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-xl font-display font-bold text-white flex items-center gap-2">
             <Youtube className="w-5 h-5 text-red-500" />
-            YouTube Ready Export
+            Export Preview
           </h2>
           {!isExporting && (
             <button onClick={onClose} className="text-white/40 hover:text-white transition">
@@ -81,10 +94,17 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
           )}
         </div>
 
+        <div className="mb-6 flex gap-3 rounded border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-300" />
+          <p>
+            Real MP4 rendering is not implemented yet. This screen previews the export settings and downloads a text report instead of a broken video file.
+          </p>
+        </div>
+
         <div className="space-y-4 mb-8 text-sm text-white/60">
           <div className="flex justify-between p-3 bg-white/5 rounded border border-white/10">
             <span>Resolution</span>
-            <span className="font-mono text-white">{settings.resolution} (Optimized)</span>
+            <span className="font-mono text-white">{settings.resolution} (target)</span>
           </div>
           <div className="flex justify-between p-3 bg-white/5 rounded border border-white/10">
             <span>Aspect Ratio</span>
@@ -92,14 +112,14 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
           </div>
           <div className="flex justify-between p-3 bg-white/5 rounded border border-white/10">
             <span>Format</span>
-            <span className="font-mono text-white">MP4 (H.264)</span>
+            <span className="font-mono text-white">MP4 planned</span>
           </div>
         </div>
 
         {isExporting ? (
           <div className="space-y-3">
             <div className="flex justify-between text-xs text-white/40 font-mono">
-              <span>Rendering Frames...</span>
+              <span>Preparing export preview...</span>
               <span>{Math.round(progress)}%</span>
             </div>
             <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
@@ -113,9 +133,9 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
           <div className="space-y-4">
             <div className="flex flex-col items-center justify-center py-4 text-green-400 gap-2">
               <CheckCircle2 className="w-12 h-12" />
-              <span className="font-medium text-white">Export Complete!</span>
+              <span className="font-medium text-white">Export Preview Ready</span>
               <span className="text-xs text-white/40 text-center">
-                Video has been rendered with E2E encryption and saved locally.
+                Downloading this report will not create a real video file yet.
               </span>
             </div>
             <div className="flex gap-3">
@@ -123,13 +143,13 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
                 onClick={handleDownload}
                 className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded flex items-center justify-center gap-2 text-sm font-medium transition shadow-lg shadow-indigo-600/20"
               >
-                <Download className="w-4 h-4" /> Download
+                <Download className="w-4 h-4" /> Download Report
               </button>
               <button 
                 onClick={handleShare}
                 className="flex-1 py-2.5 bg-white/5 hover:bg-white/10 text-white rounded flex items-center justify-center gap-2 text-sm font-medium border border-white/10 transition"
               >
-                <Share2 className="w-4 h-4" /> Share Social
+                <Share2 className="w-4 h-4" /> Share Project
               </button>
             </div>
           </div>
@@ -138,7 +158,7 @@ export function ExportModal({ isOpen, onClose, settings }: ExportModalProps) {
             onClick={handleExport}
             className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded flex items-center justify-center gap-2 font-medium transition shadow-lg shadow-indigo-600/20"
           >
-            <Download className="w-4 h-4" /> Start Export
+            <Download className="w-4 h-4" /> Prepare Export Preview
           </button>
         )}
       </div>

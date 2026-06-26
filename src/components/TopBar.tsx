@@ -76,7 +76,7 @@ export function TopBar({ settings, onSettingsChange, onExportClick, onSaveProjec
           onClick={onExportClick}
           className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-1.5 rounded text-sm font-medium transition shadow-lg shadow-indigo-600/20"
         >
-          Export 4K
+          Export Preview
         </button>
       </div>
     </header>
