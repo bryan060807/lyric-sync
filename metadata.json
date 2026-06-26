@@ -1,0 +1,6 @@
+{
+  "name": "LyricSync Pro",
+  "description": "Create dynamic lyric videos with synchronized background video uploads, real-time preview, and 4K export capabilities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
