@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { Play, Pause, Upload, Clock, Music } from 'lucide-react';
+import { Play, Pause, Upload, Music } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Lyric, ProjectSettings } from '../types';
 import { formatTime } from '../utils';
@@ -14,12 +14,17 @@ interface VideoPlayerProps {
   duration: number;
   isPlaying: boolean;
   settings: ProjectSettings;
+  slideDurations?: number[];
   onTimeUpdate: (time: number) => void;
   onSeek: (time: number) => void;
-  onDurationChange: (duration: number) => void;
+  onAudioDurationChange: (duration: number) => void;
+  onVideoDurationChange: (duration: number) => void;
+  onPlaybackEnded: () => void;
   onTogglePlay: () => void;
   onMediaUpload: (files: File[]) => void;
   onAudioUpload: (file: File) => void;
+  playbackClockRef: React.MutableRefObject<() => number>;
+  getAppTime: () => number;
 }
 
 export function VideoPlayer({
@@ -32,17 +37,24 @@ export function VideoPlayer({
   duration,
   isPlaying,
   settings,
+  slideDurations,
   onTimeUpdate,
   onSeek,
-  onDurationChange,
+  onAudioDurationChange,
+  onVideoDurationChange,
+  onPlaybackEnded,
   onTogglePlay,
   onMediaUpload,
-  onAudioUpload
+  onAudioUpload,
+  playbackClockRef,
+  getAppTime,
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const requestedTimeRef = useRef(currentTime);
+  requestedTimeRef.current = currentTime;
 
   // Sync video play state with React state
   useEffect(() => {
@@ -65,31 +77,80 @@ export function VideoPlayer({
   // Handle seeking from external controls
   useEffect(() => {
     if (seekTrigger === 0) return;
+    const requestedTime = requestedTimeRef.current;
     if (mediaType === 'video' && videoRef.current) {
-      videoRef.current.currentTime = currentTime;
+      const videoDuration = videoRef.current.duration;
+      videoRef.current.currentTime = audioUrl && Number.isFinite(videoDuration) && videoDuration > 0
+        ? requestedTime % videoDuration
+        : requestedTime;
     }
     if (audioRef.current) {
-      audioRef.current.currentTime = currentTime;
+      audioRef.current.currentTime = requestedTime;
     }
-  }, [seekTrigger]);
+  }, [audioUrl, mediaType, seekTrigger]);
+
+  const getPlaybackTime = () => {
+    if (audioRef.current) {
+      return audioRef.current.currentTime;
+    }
+    if (mediaType === 'video' && videoRef.current) {
+      return videoRef.current.currentTime;
+    }
+    return getAppTime();
+  };
+  playbackClockRef.current = getPlaybackTime;
+
+  useEffect(() => {
+    if (!isPlaying) return;
+
+    let frameId = 0;
+    const tick = () => {
+      const masterTime = getPlaybackTime();
+      if (audioRef.current && videoRef.current && Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0) {
+        const visualTime = masterTime % videoRef.current.duration;
+        if (Math.abs(videoRef.current.currentTime - visualTime) > 0.15) {
+          videoRef.current.currentTime = visualTime;
+        }
+      }
+      onTimeUpdate(masterTime);
+      frameId = requestAnimationFrame(tick);
+    };
+
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [audioUrl, getAppTime, isPlaying, mediaType, onTimeUpdate]);
 
   const handleTimeUpdate = () => {
-    if (videoRef.current) {
-      onTimeUpdate(videoRef.current.currentTime);
-    }
+    onTimeUpdate(getPlaybackTime());
   };
 
   const handleLoadedMetadata = () => {
     if (videoRef.current && mediaType === 'video') {
-      onDurationChange(videoRef.current.duration);
+      const loadedDuration = videoRef.current.duration;
+      onVideoDurationChange(Number.isFinite(loadedDuration) ? loadedDuration : 0);
     }
   };
 
   const handleAudioLoaded = () => {
-    if (audioRef.current && mediaType === 'image') {
-      onDurationChange(audioRef.current.duration);
+    if (audioRef.current) {
+      const loadedDuration = audioRef.current.duration;
+      onAudioDurationChange(Number.isFinite(loadedDuration) ? loadedDuration : 0);
     }
   };
+
+  const activeImageIndex = (() => {
+    if (!slideDurations?.length) {
+      return duration > 0
+        ? Math.min(Math.floor((currentTime / duration) * mediaUrls.length), mediaUrls.length - 1)
+        : 0;
+    }
+    let boundary = 0;
+    const index = slideDurations.findIndex((slideDuration) => {
+      boundary += slideDuration;
+      return currentTime < boundary;
+    });
+    return index === -1 ? slideDurations.length - 1 : index;
+  })();
 
   const activeLyrics = lyrics.filter(
     (l) => currentTime >= l.startTime && currentTime <= l.endTime
@@ -113,8 +174,9 @@ export function VideoPlayer({
               <audio 
                 ref={audioRef} 
                 src={audioUrl} 
-                onTimeUpdate={mediaType === 'image' ? (e) => onTimeUpdate(e.currentTarget.currentTime) : undefined}
-                onLoadedMetadata={handleAudioLoaded} 
+                onTimeUpdate={(event) => onTimeUpdate(event.currentTarget.currentTime)}
+                onLoadedMetadata={handleAudioLoaded}
+                onEnded={onPlaybackEnded}
               />
             )}
             {mediaType === 'video' ? (
@@ -122,15 +184,17 @@ export function VideoPlayer({
                 ref={videoRef}
                 src={mediaUrls[0]}
                 className="w-full h-full object-cover"
-                onTimeUpdate={handleTimeUpdate}
+                onTimeUpdate={audioUrl ? undefined : handleTimeUpdate}
                 onLoadedMetadata={handleLoadedMetadata}
+                onEnded={audioUrl ? undefined : onPlaybackEnded}
                 onClick={onTogglePlay}
                 muted={!!audioUrl}
+                loop={!!audioUrl}
                 playsInline
               />
             ) : (
               <img 
-                src={mediaUrls[duration > 0 ? Math.min(Math.floor((currentTime / duration) * mediaUrls.length), mediaUrls.length - 1) : 0]} 
+                src={mediaUrls[activeImageIndex]}
                 className="w-full h-full object-cover"
                 onClick={onTogglePlay}
                 alt="Background"
@@ -191,7 +255,7 @@ export function VideoPlayer({
           ref={fileInputRef}
           multiple
           onChange={(e) => {
-            const files = Array.from(e.target.files || []);
+            const files = Array.from(e.currentTarget.files ?? []) as File[];
             if (files.length > 0) onMediaUpload(files);
           }}
         />
@@ -241,6 +305,11 @@ export function VideoPlayer({
           <span className="text-white/60 w-14">{formatTime(duration)}</span>
         </div>
       </div>
+      {audioUrl && mediaType === 'video' && (
+        <p className="text-center text-xs text-white/40">
+          External audio is the master clock; background video audio is muted and visuals loop as needed.
+        </p>
+      )}
     </div>
   );
 }

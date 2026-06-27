@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { VideoPlayer } from './components/VideoPlayer';
 import { LyricEditor } from './components/LyricEditor';
@@ -6,20 +6,26 @@ import { Timeline } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
 import { BulkLyricModal } from './components/BulkLyricModal';
 import { SyncAssistantModal } from './components/SyncAssistantModal';
-import { Lyric, ProjectSettings } from './types';
+import { Lyric, ProjectSettings, RenderTimeline } from './types';
 
 export default function App() {
   const [mediaUrls, setMediaUrls] = useState<string[]>([]);
+  const [mediaFiles, setMediaFiles] = useState<File[]>([]);
   const [mediaType, setMediaType] = useState<'video' | 'image' | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
   const [lyrics, setLyrics] = useState<Lyric[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
   const [seekTrigger, setSeekTrigger] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [projectDuration, setProjectDuration] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isBulkLyricModalOpen, setIsBulkLyricModalOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const playbackClockRef = useRef<() => number>(() => 0);
+  const currentTimeRef = useRef(0);
   
   const [settings, setSettings] = useState<ProjectSettings>({
     resolution: '4K',
@@ -66,36 +72,98 @@ export default function App() {
     localStorage.setItem('lyric-studio-settings', JSON.stringify(settings));
   }, [lyrics, settings]);
 
+  const audioPresent = audioFile !== null && audioUrl !== null;
+  const duration = audioPresent
+    ? audioDuration
+    : mediaType === 'video'
+      ? videoDuration
+      : projectDuration;
+
+  const slideDurations = useMemo(() => {
+    if (mediaType !== 'image' || mediaFiles.length === 0 || duration <= 0) return undefined;
+    const equalDuration = duration / mediaFiles.length;
+    return mediaFiles.map((_, index) => (
+      index === mediaFiles.length - 1
+        ? duration - (equalDuration * index)
+        : equalDuration
+    ));
+  }, [duration, mediaFiles, mediaType]);
+
+  const renderTimeline = useMemo<RenderTimeline | null>(() => {
+    if (!mediaType) return null;
+    return {
+      mediaType,
+      master: audioPresent ? 'audio' : mediaType === 'video' ? 'video' : 'project',
+      projectDuration,
+      renderDuration: duration,
+      audioPresent,
+      audioDuration: audioDuration > 0 ? audioDuration : undefined,
+      videoDuration: videoDuration > 0 ? videoDuration : undefined,
+      imageCount: mediaType === 'image' ? mediaFiles.length : 0,
+      slideDurations,
+    };
+  }, [
+    audioDuration,
+    audioPresent,
+    duration,
+    mediaFiles.length,
+    mediaType,
+    projectDuration,
+    slideDurations,
+    videoDuration,
+  ]);
+
+  const updateCurrentTime = useCallback((time: number) => {
+    const safeTime = Number.isFinite(time) ? Math.max(0, time) : 0;
+    currentTimeRef.current = safeTime;
+    setCurrentTime(safeTime);
+  }, []);
+  const getAppTime = useCallback(() => currentTimeRef.current, []);
+
   const handleMediaUpload = (files: File[]) => {
     if (files.length === 0) return;
     const isVideo = files[0].type.startsWith('video/');
     if (isVideo) {
+      mediaUrls.forEach((url) => URL.revokeObjectURL(url));
       setMediaUrls([URL.createObjectURL(files[0])]);
+      setMediaFiles([files[0]]);
       setMediaType('video');
+      setVideoDuration(0);
       setIsPlaying(false);
-      setCurrentTime(0);
+      updateCurrentTime(0);
       setSeekTrigger(prev => prev + 1);
     } else {
-      const urls = files.filter(f => f.type.startsWith('image/')).map(f => URL.createObjectURL(f));
+      const imageFiles = files.filter(f => f.type.startsWith('image/'));
+      const urls = imageFiles.map(f => URL.createObjectURL(f));
       if (urls.length > 0) {
+        mediaUrls.forEach((url) => URL.revokeObjectURL(url));
         setMediaUrls(urls);
+        setMediaFiles(imageFiles);
         setMediaType('image');
+        setVideoDuration(0);
         setIsPlaying(false);
-        setCurrentTime(0);
+        updateCurrentTime(0);
         setSeekTrigger(prev => prev + 1);
-        setDuration(urls.length * 5); // 5 seconds per image default
+        setProjectDuration(urls.length * 5);
       }
     }
   };
 
   const handleAudioUpload = (file: File) => {
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    setAudioFile(file);
     setAudioUrl(URL.createObjectURL(file));
+    setAudioDuration(0);
+    setIsPlaying(false);
+    updateCurrentTime(0);
+    setSeekTrigger(prev => prev + 1);
   };
 
   const handleSaveProject = () => {
     const projectData = {
       lyrics,
-      settings
+      settings,
+      timeline: renderTimeline,
     };
     const blob = new Blob([JSON.stringify(projectData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -123,6 +191,9 @@ export default function App() {
         if (projectData.settings) {
           setSettings(projectData.settings);
         }
+        if (Number(projectData.timeline?.projectDuration) > 0) {
+          setProjectDuration(Number(projectData.timeline.projectDuration));
+        }
       } catch (error) {
         console.error('Failed to parse project file', error);
         alert('Invalid project file.');
@@ -135,7 +206,8 @@ export default function App() {
   };
 
   const handleSeek = (time: number) => {
-    setCurrentTime(time);
+    const nextTime = Math.min(Math.max(0, time), Math.max(0, duration));
+    updateCurrentTime(nextTime);
     setSeekTrigger(prev => prev + 1);
   };
 
@@ -147,12 +219,14 @@ export default function App() {
     const loop = (time: number) => {
       if (isPlaying && mediaType === 'image' && !audioUrl) {
         const delta = (time - lastTime) / 1000;
-        setCurrentTime(prev => {
-          const next = prev + delta;
+        setCurrentTime(() => {
+          const next = currentTimeRef.current + delta;
           if (next >= duration) {
             setIsPlaying(false);
+            currentTimeRef.current = duration;
             return duration;
           }
+          currentTimeRef.current = next;
           return next;
         });
         lastTime = time;
@@ -205,12 +279,17 @@ export default function App() {
               duration={duration}
               isPlaying={isPlaying}
               settings={settings}
-              onTimeUpdate={setCurrentTime}
+              slideDurations={slideDurations}
+              onTimeUpdate={updateCurrentTime}
               onSeek={handleSeek}
-              onDurationChange={setDuration}
-              onTogglePlay={() => setIsPlaying(!isPlaying)}
+              onAudioDurationChange={setAudioDuration}
+              onVideoDurationChange={setVideoDuration}
+              onPlaybackEnded={() => setIsPlaying(false)}
+              onTogglePlay={() => setIsPlaying((playing) => !playing)}
               onMediaUpload={handleMediaUpload}
               onAudioUpload={handleAudioUpload}
+              playbackClockRef={playbackClockRef}
+              getAppTime={getAppTime}
             />
             
             <Timeline 
@@ -230,6 +309,11 @@ export default function App() {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         settings={settings}
+        lyrics={lyrics}
+        mediaFiles={mediaFiles}
+        mediaType={mediaType}
+        audioFile={audioFile}
+        timeline={renderTimeline}
       />
       
       <BulkLyricModal 
@@ -250,6 +334,7 @@ export default function App() {
         onPause={() => setIsPlaying(false)}
         currentTime={currentTime}
         isPlaying={isPlaying}
+        getPlaybackTime={() => playbackClockRef.current()}
       />
     </div>
   );
