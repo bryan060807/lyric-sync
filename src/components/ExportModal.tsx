@@ -6,6 +6,7 @@ import {
   ExportOptions,
   ExportProjectPayload,
   ExportQuality,
+  ExportWatermarkPosition,
   Lyric,
   ProjectSettings,
   RenderTimeline,
@@ -23,6 +24,10 @@ interface ExportHealth {
   };
   selectedEncoders: Record<ExportEncoderMode, string | null>;
   warning: string | null;
+  watermark?: {
+    path: string;
+    available: boolean;
+  };
 }
 
 interface ExportModalProps {
@@ -54,10 +59,17 @@ export function ExportModal({
   const [healthError, setHealthError] = useState<string | null>(null);
   const [actualEncoder, setActualEncoder] = useState<string | null>(null);
   const [exportOptions, setExportOptions] = useState<ExportOptions>({
-    quality: 'fast',
+    quality: 'draft',
     fps: 24,
     filenamePrefix: 'lyricsync',
     encoderMode: 'auto',
+    watermark: {
+      enabled: false,
+      position: 'top-left',
+      sizePx: 250,
+      marginPx: 50,
+      opacity: 0.5,
+    },
   });
 
   useEffect(() => {
@@ -297,6 +309,7 @@ export function ExportModal({
               }))}
               className="w-full rounded border border-white/10 bg-white/5 px-3 py-2 text-white focus:border-indigo-500 focus:outline-none disabled:opacity-50"
             >
+              <option value="draft" className="bg-[#0A0A0C]">Draft preview (fastest)</option>
               <option value="fast" className="bg-[#0A0A0C]">Fast test</option>
               <option value="balanced" className="bg-[#0A0A0C]">Balanced</option>
               <option value="max" className="bg-[#0A0A0C]">Max quality</option>
@@ -318,6 +331,123 @@ export function ExportModal({
               <option value={60} className="bg-[#0A0A0C]">60 FPS</option>
             </select>
           </label>
+          <div className="rounded border border-white/10 bg-white/5 p-3">
+            <label className="flex items-center justify-between gap-3 text-white/80">
+              <span>
+                <span className="block text-xs font-medium text-white/70">Burn watermark</span>
+                <span className="block text-[11px] text-white/35">
+                  Uses public/watermark.png {health?.watermark ? (health.watermark.available ? '(found)' : '(missing)') : ''}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(exportOptions.watermark?.enabled)}
+                disabled={isExporting}
+                onChange={(event) => setExportOptions((current) => ({
+                  ...current,
+                  watermark: {
+                    enabled: event.target.checked,
+                    position: current.watermark?.position || 'top-left',
+                    sizePx: current.watermark?.sizePx || 250,
+                    marginPx: current.watermark?.marginPx || 50,
+                    opacity: current.watermark?.opacity ?? 0.5,
+                  },
+                }))}
+                className="h-4 w-4 accent-indigo-500 disabled:opacity-50"
+              />
+            </label>
+            {exportOptions.watermark?.enabled && (
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-white/50">Position</span>
+                  <select
+                    value={exportOptions.watermark.position}
+                    disabled={isExporting}
+                    onChange={(event) => setExportOptions((current) => ({
+                      ...current,
+                      watermark: {
+                        enabled: current.watermark?.enabled ?? true,
+                        position: event.target.value as ExportWatermarkPosition,
+                        sizePx: current.watermark?.sizePx || 250,
+                        marginPx: current.watermark?.marginPx || 50,
+                        opacity: current.watermark?.opacity ?? 0.5,
+                      },
+                    }))}
+                    className="w-full rounded border border-white/10 bg-black/20 px-2 py-1.5 text-white focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                  >
+                    <option value="top-left" className="bg-[#0A0A0C]">Top left</option>
+                    <option value="top-right" className="bg-[#0A0A0C]">Top right</option>
+                    <option value="bottom-left" className="bg-[#0A0A0C]">Bottom left</option>
+                    <option value="bottom-right" className="bg-[#0A0A0C]">Bottom right</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-white/50">Size px</span>
+                  <input
+                    type="number"
+                    min={16}
+                    max={2048}
+                    value={exportOptions.watermark.sizePx}
+                    disabled={isExporting}
+                    onChange={(event) => setExportOptions((current) => ({
+                      ...current,
+                      watermark: {
+                        enabled: current.watermark?.enabled ?? true,
+                        position: current.watermark?.position || 'top-left',
+                        sizePx: Number(event.target.value),
+                        marginPx: current.watermark?.marginPx || 50,
+                        opacity: current.watermark?.opacity ?? 0.5,
+                      },
+                    }))}
+                    className="w-full rounded border border-white/10 bg-black/20 px-2 py-1.5 font-mono text-white focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-white/50">Margin px</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={exportOptions.watermark.marginPx}
+                    disabled={isExporting}
+                    onChange={(event) => setExportOptions((current) => ({
+                      ...current,
+                      watermark: {
+                        enabled: current.watermark?.enabled ?? true,
+                        position: current.watermark?.position || 'top-left',
+                        sizePx: current.watermark?.sizePx || 250,
+                        marginPx: Number(event.target.value),
+                        opacity: current.watermark?.opacity ?? 0.5,
+                      },
+                    }))}
+                    className="w-full rounded border border-white/10 bg-black/20 px-2 py-1.5 font-mono text-white focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-white/50">Opacity</span>
+                  <input
+                    type="number"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    value={exportOptions.watermark.opacity}
+                    disabled={isExporting}
+                    onChange={(event) => setExportOptions((current) => ({
+                      ...current,
+                      watermark: {
+                        enabled: current.watermark?.enabled ?? true,
+                        position: current.watermark?.position || 'top-left',
+                        sizePx: current.watermark?.sizePx || 250,
+                        marginPx: current.watermark?.marginPx || 50,
+                        opacity: Number(event.target.value),
+                      },
+                    }))}
+                    className="w-full rounded border border-white/10 bg-black/20 px-2 py-1.5 font-mono text-white focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
           <label className="block">
             <span className="mb-1.5 block text-xs font-medium text-white/70">Output name prefix</span>
             <input

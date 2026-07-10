@@ -7,6 +7,7 @@ import { ExportModal } from './components/ExportModal';
 import { BulkLyricModal } from './components/BulkLyricModal';
 import { SyncAssistantModal } from './components/SyncAssistantModal';
 import { Lyric, ProjectSettings, RenderTimeline } from './types';
+import { DEFAULT_SETTINGS, normalizeProjectSettings } from './stylePresets';
 
 export default function App() {
   const [mediaUrls, setMediaUrls] = useState<string[]>([]);
@@ -15,6 +16,7 @@ export default function App() {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [lyrics, setLyrics] = useState<Lyric[]>([]);
+  const [previewLyrics, setPreviewLyrics] = useState<Lyric[] | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [seekTrigger, setSeekTrigger] = useState(0);
   const [projectDuration, setProjectDuration] = useState(0);
@@ -27,11 +29,7 @@ export default function App() {
   const playbackClockRef = useRef<() => number>(() => 0);
   const currentTimeRef = useRef(0);
   
-  const [settings, setSettings] = useState<ProjectSettings>({
-    resolution: '4K',
-    aspectRatio: '16:9',
-    fontColor: '#ffffff'
-  });
+  const [settings, setSettings] = useState<ProjectSettings>(DEFAULT_SETTINGS);
 
   // Load saved data on mount
   useEffect(() => {
@@ -49,7 +47,7 @@ export default function App() {
       
       const savedSettings = localStorage.getItem('lyric-studio-settings');
       if (savedSettings) {
-        setSettings(JSON.parse(savedSettings));
+        setSettings(normalizeProjectSettings(JSON.parse(savedSettings)));
       }
     } catch (e) {
       console.error('Failed to load project from localStorage:', e);
@@ -119,6 +117,7 @@ export default function App() {
     setCurrentTime(safeTime);
   }, []);
   const getAppTime = useCallback(() => currentTimeRef.current, []);
+  const visibleLyrics = previewLyrics ?? lyrics;
 
   const handleMediaUpload = (files: File[]) => {
     if (files.length === 0) return;
@@ -189,7 +188,7 @@ export default function App() {
           setLyrics(projectData.lyrics);
         }
         if (projectData.settings) {
-          setSettings(projectData.settings);
+          setSettings(normalizeProjectSettings(projectData.settings));
         }
         if (Number(projectData.timeline?.projectDuration) > 0) {
           setProjectDuration(Number(projectData.timeline.projectDuration));
@@ -273,7 +272,7 @@ export default function App() {
               mediaUrls={mediaUrls}
               mediaType={mediaType}
               audioUrl={audioUrl}
-              lyrics={lyrics}
+              lyrics={visibleLyrics}
               currentTime={currentTime}
               seekTrigger={seekTrigger}
               duration={duration}
@@ -293,7 +292,7 @@ export default function App() {
             />
             
             <Timeline 
-              lyrics={lyrics}
+              lyrics={visibleLyrics}
               duration={duration}
               currentTime={currentTime}
               onSeek={handleSeek}
@@ -325,10 +324,20 @@ export default function App() {
       
       <SyncAssistantModal
         isOpen={isSyncModalOpen}
-        onClose={() => setIsSyncModalOpen(false)}
+        onClose={() => {
+          setPreviewLyrics(null);
+          setIsSyncModalOpen(false);
+        }}
         lyrics={lyrics}
         duration={duration}
-        onUpdate={setLyrics}
+        mediaFiles={mediaFiles}
+        mediaType={mediaType}
+        audioFile={audioFile}
+        onUpdate={(nextLyrics) => {
+          setLyrics(nextLyrics);
+          setPreviewLyrics(null);
+        }}
+        onPreviewChange={setPreviewLyrics}
         onSeek={handleSeek}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}

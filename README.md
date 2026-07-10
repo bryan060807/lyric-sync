@@ -127,13 +127,30 @@ When `libx264` is missing, the API and export dialog warn: “Best-quality x264 
 
 `libopenh264` remains the primary software fallback and uses bitrate-based profiles:
 
-| Profile | libx264 | libopenh264 1080p / 4K | NVENC |
-| --- | --- | --- | --- |
-| Fast test | `veryfast`, CRF 23 | 6M / 24M | `p4`, CQ 24 |
-| Balanced | `medium`, CRF 18 | 12M / 45M | `p5`, CQ 20 |
-| Max quality | `slow`, CRF 16 | 30M / 120M | `p6`, CQ 18 |
+| Profile | Output size | libx264 | libopenh264 1080p / 4K | NVENC |
+| --- | --- | --- | --- | --- |
+| Draft preview | 720p-class | `ultrafast`, CRF 30 | 2M / 4M | `p3`, CQ 30 |
+| Fast test | selected project size | `veryfast`, CRF 23 | 6M / 24M | `p4`, CQ 24 |
+| Balanced | selected project size | `medium`, CRF 18 | 12M / 45M | `p5`, CQ 20 |
+| Max quality | selected project size | `slow`, CRF 16 | 30M / 120M | `p6`, CQ 18 |
 
 Image/slideshow exports add x264's `stillimage` tune. Video-background exports use the selected x264 CRF/preset without `stillimage`. H.264 outputs use `yuv420p`; included audio is encoded as AAC.
+
+## Watermark overlay
+
+LyricSync can burn a fixed watermark image into exports during the same FFmpeg render pass. Put the image here by default:
+
+```text
+public/watermark.png
+```
+
+The export dialog has a “Burn watermark” checkbox with position, size, margin, and opacity controls. Defaults are top-left, 250 px, 50 px margin, and 50% opacity. The API health check reports whether the watermark file exists. When enabled, the server overlays the watermark after the video/slideshow timeline is assembled and after ASS lyric subtitles are burned, then encodes the final MP4.
+
+To use a different server-side file path without moving the asset into `public/`, start the API with:
+
+```bash
+LYRICSYNC_WATERMARK_PATH=/absolute/path/to/watermark.png npm run dev:full
+```
 
 ## Environment
 
@@ -143,12 +160,13 @@ No environment variables are required for the current local-only UI. Optional AP
 LYRICSYNC_API_PORT=3212
 LYRICSYNC_MAX_UPLOAD_MB=1024
 FFMPEG_BIN=ffmpeg
-LYRICSYNC_EXPORT_PRESET=max
-LYRICSYNC_OUTPUT_FPS=30
+LYRICSYNC_EXPORT_PRESET=draft
+LYRICSYNC_OUTPUT_FPS=24
 LYRICSYNC_BITRATE_1080P=30M
 LYRICSYNC_BITRATE_4K=120M
+LYRICSYNC_WATERMARK_PATH=public/watermark.png
 ```
 
-The export dialog offers fast, balanced, and max-quality profiles; 24, 30, or 60 FPS output; a sanitized filename prefix; and auto, x264-preferred, or GPU encoder modes. Fast remains the default while the renderer stabilizes. The bitrate environment variables override bitrate-based encoder targets when set.
+The export dialog offers draft, fast, balanced, and max-quality profiles; 24, 30, or 60 FPS output; a sanitized filename prefix; and auto, x264-preferred, or GPU encoder modes. Draft is the default while timing and UI behavior are being tested. The bitrate environment variables override bitrate-based encoder targets when set.
 
 The generated AI Studio template mentioned `GEMINI_API_KEY`, and `@google/genai` is currently listed as a dependency. Static inspection of the app UI found no active Gemini API call path yet. Do not add secrets to source control. Add only local, untracked env files when a real Gemini feature is implemented.

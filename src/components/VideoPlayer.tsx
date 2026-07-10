@@ -155,6 +155,31 @@ export function VideoPlayer({
   const activeLyrics = lyrics.filter(
     (l) => currentTime >= l.startTime && currentTime <= l.endTime
   );
+  const lyricFontSize = Math.min(120, Math.max(24, Number(settings.fontSize) || 72));
+  const lyricText = (value: string) => settings.textTransform === 'uppercase' ? value.toUpperCase() : value;
+  const fontWeight = settings.textWeight === 'extrabold' ? 900 : settings.textWeight === 'bold' ? 800 : 500;
+  const glowBlur = Math.round((settings.glowIntensity || 0) * 28);
+  const textShadow = [
+    `${settings.shadowColor} 0 ${settings.shadowOffsetY}px ${settings.shadowBlur}px`,
+    glowBlur > 0 ? `${settings.glowColor} 0 0 ${glowBlur}px` : null,
+    glowBlur > 0 ? `${settings.glowColor} 0 0 ${Math.round(glowBlur * 1.8)}px` : null,
+  ].filter(Boolean).join(', ');
+
+  const animationPropsFor = () => {
+    switch (settings.textAnimation) {
+      case 'slide-up':
+        return { initial: { opacity: 0, y: 42 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: -28 }, transition: { duration: 0.34, ease: 'easeOut' } };
+      case 'pop':
+        return { initial: { opacity: 0, scale: 0.72 }, animate: { opacity: 1, scale: 1 }, exit: { opacity: 0, scale: 1.12 }, transition: { duration: 0.28, ease: 'backOut' } };
+      case 'scale-punch':
+        return { initial: { opacity: 0, scale: 0.55, y: 10 }, animate: { opacity: 1, scale: [1.08, 0.98, 1], y: 0 }, exit: { opacity: 0, scale: 1.08 }, transition: { duration: 0.42, ease: 'easeOut' } };
+      case 'glow-pulse':
+        return { initial: { opacity: 0, y: 18, scale: 0.94 }, animate: { opacity: 1, y: 0, scale: [1, 1.025, 1] }, exit: { opacity: 0, y: -18 }, transition: { duration: 1.8, ease: 'easeInOut', repeat: Infinity } };
+      case 'fade-up':
+      default:
+        return { initial: { opacity: 0, y: 26 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: -18 }, transition: { duration: 0.32, ease: 'easeOut' } };
+    }
+  };
 
   const getAspectRatioClass = () => {
     switch (settings.aspectRatio) {
@@ -201,32 +226,41 @@ export function VideoPlayer({
               />
             )}
             {/* Lyric Overlay */}
-            <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-end pb-16 md:pb-24 px-8 text-center">
+            <div
+              className="absolute inset-x-0 pointer-events-none flex flex-col items-center px-6 text-center"
+              style={{ top: `${settings.verticalPosition}%`, transform: 'translateY(-50%)' }}
+            >
               <AnimatePresence mode="wait">
                 {activeLyrics.map((lyric) => {
-                  const animProps = {
-                    initial: lyric.animation === 'fade' ? { opacity: 0 } : 
-                             lyric.animation === 'slide' ? { opacity: 0, y: 30 } : 
-                             { opacity: 0, scale: 0.8 },
-                    animate: { opacity: 1, y: 0, scale: 1 },
-                    exit: lyric.animation === 'fade' ? { opacity: 0 } : 
-                          lyric.animation === 'slide' ? { opacity: 0, y: -30 } : 
-                          { opacity: 0, scale: 1.1 },
-                    transition: { duration: 0.3 }
-                  };
+                  const animProps = animationPropsFor();
 
                   return (
                     <motion.div
                       key={lyric.id}
                       {...animProps}
-                      className="font-display font-bold uppercase tracking-tight w-full leading-tight drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] text-shadow-sm"
-                      style={{ 
-                        color: settings.fontColor,
-                        fontSize: 'clamp(2rem, 5vw, 4rem)',
-                        WebkitTextStroke: '1px rgba(0,0,0,0.3)'
-                      }}
+                      className="w-full"
                     >
-                      {lyric.text}
+                      <span
+                        className="inline-block max-w-full break-words"
+                        style={{
+                          color: settings.fontColor,
+                          fontFamily: `${settings.fontFamily}, sans-serif`,
+                          fontSize: `clamp(${Math.round(lyricFontSize * 0.52)}px, 5vw, ${lyricFontSize}px)`,
+                          fontWeight,
+                          letterSpacing: `${settings.letterSpacing}px`,
+                          lineHeight: settings.lineHeight,
+                          textShadow,
+                          textTransform: settings.textTransform === 'uppercase' ? 'uppercase' : 'none',
+                          WebkitTextStroke: `${settings.outlineWidth}px ${settings.outlineColor}`,
+                          backgroundColor: settings.backgroundEnabled ? `${settings.backgroundColor}${Math.round(settings.backgroundOpacity * 255).toString(16).padStart(2, '0')}` : 'transparent',
+                          borderRadius: settings.backgroundEnabled ? `${settings.backgroundRadius}px` : undefined,
+                          padding: settings.backgroundEnabled ? '0.16em 0.42em 0.22em' : undefined,
+                          boxDecorationBreak: 'clone',
+                          WebkitBoxDecorationBreak: 'clone',
+                        }}
+                      >
+                        {lyricText(lyric.text)}
+                      </span>
                     </motion.div>
                   );
                 })}

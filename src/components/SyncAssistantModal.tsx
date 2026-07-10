@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Play, Square, MousePointerClick, AlignJustify, Check } from 'lucide-react';
+import { Play, Square, MousePointerClick, AlignJustify, Check, RotateCcw, Clock } from 'lucide-react';
 import { Lyric } from '../types';
+import { formatTime } from '../utils';
 
 interface SyncAssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
   lyrics: Lyric[];
   duration: number;
+  mediaFiles: File[];
+  mediaType: 'video' | 'image' | null;
+  audioFile: File | null;
   onUpdate: (lyrics: Lyric[]) => void;
+  onPreviewChange?: (lyrics: Lyric[] | null) => void;
   onSeek: (time: number) => void;
   onPlay: () => void;
   onPause: () => void;
@@ -55,8 +60,12 @@ export function SyncAssistantModal({
   isOpen, 
   onClose, 
   lyrics, 
-  duration, 
+  duration,
+  mediaFiles,
+  mediaType,
+  audioFile,
   onUpdate, 
+  onPreviewChange,
   onSeek,
   onPlay,
   onPause,
@@ -69,6 +78,9 @@ export function SyncAssistantModal({
   const [liveLyrics, setLiveLyrics] = useState<Lyric[]>([]);
   const [timingOffset, setTimingOffset] = useState(0);
   const [tapLead, setTapLead] = useState(-0.2);
+  const [isAligning, setIsAligning] = useState(false);
+  const [alignmentError, setAlignmentError] = useState<string | null>(null);
+  const [alignmentSummary, setAlignmentSummary] = useState<string | null>(null);
   const currentTimeRef = useRef(currentTime);
   const isPlayingRef = useRef(isPlaying);
   const liveIndexRef = useRef(0);
@@ -93,7 +105,10 @@ export function SyncAssistantModal({
       setLiveLyrics(clonedLyrics);
       liveLyricsRef.current = clonedLyrics;
       setTimingOffset(0);
+      setAlignmentError(null);
+      setAlignmentSummary(null);
       lastTapAtRef.current = 0;
+      onPreviewChange?.(null);
       onPause();
       onSeek(0);
     }
@@ -105,11 +120,73 @@ export function SyncAssistantModal({
     };
   }, [isOpen]);
 
+  const closeWithoutApplying = useCallback(() => {
+    onPause();
+    onPreviewChange?.(null);
+    onClose();
+  }, [onClose, onPause, onPreviewChange]);
+
   const commitSyncedLyrics = useCallback((nextLyrics: Lyric[]) => {
     const adjusted = applyTimingOffset(nextLyrics, timingOffset, duration);
     onUpdate(adjusted);
+    onPreviewChange?.(null);
     onClose();
-  }, [duration, onClose, onUpdate, timingOffset]);
+  }, [duration, onClose, onPreviewChange, onUpdate, timingOffset]);
+
+  const handleAIAlign = async () => {
+    if (lyrics.length === 0) {
+      setAlignmentError('Add lyrics before running AI alignment.');
+      return;
+    }
+    const sourceFile = audioFile || (mediaType === 'video' ? mediaFiles[0] : null);
+    if (!sourceFile) {
+      setAlignmentError('AI alignment needs an uploaded audio track or a video file with audio.');
+      return;
+    }
+
+    setIsAligning(true);
+    setAlignmentError(null);
+    setAlignmentSummary(null);
+    try {
+      const body = new FormData();
+      body.append('lyrics', JSON.stringify(lyrics));
+      body.append('duration', String(duration || 0));
+      if (audioFile) {
+        body.append('audio', audioFile, audioFile.name);
+      } else if (sourceFile) {
+        body.append('media', sourceFile, sourceFile.name);
+      }
+
+      const response = await fetch('/api/align', { method: 'POST', body });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok || !Array.isArray(payload.lyrics)) {
+        throw new Error(payload?.error || `AI alignment failed with HTTP ${response.status}.`);
+      }
+
+      const alignedLyrics = payload.lyrics as Lyric[];
+      setLiveLyrics(alignedLyrics);
+      liveLyricsRef.current = alignedLyrics;
+      setTimingOffset(0);
+      onPreviewChange?.(alignedLyrics);
+      const alignmentUnit = payload.method === 'srt-lines' ? 'lines' : 'words';
+      const isolationNote = payload.isolationUsed
+        ? ' Vocal isolation used.'
+        : payload.isolationError
+          ? ' Vocal isolation failed; used original audio.'
+          : '';
+      const cleanupNote = Number.isFinite(Number(payload.cleanupAdjustedLines)) && Number(payload.cleanupAdjustedLines) > 0
+        ? ` Polished ${payload.cleanupAdjustedLines} line${Number(payload.cleanupAdjustedLines) === 1 ? '' : 's'}.`
+        : '';
+      setAlignmentSummary(
+        `Matched ${payload.matchedTokens ?? '?'} of ${payload.totalTokens ?? '?'} ${alignmentUnit} with ${payload.method || 'alignment'} (${Math.round((payload.confidence || 0) * 100)}%).${isolationNote}${cleanupNote}${payload.debugId ? ` Debug: ${payload.debugId}.` : ''} Review before applying.`
+      );
+      setMode('review');
+    } catch (error) {
+      setAlignmentError(error instanceof Error ? error.message : 'AI alignment failed.');
+    } finally {
+      setIsAligning(false);
+    }
+  };
 
   const handleAutoDistribute = () => {
     if (lyrics.length === 0 || duration === 0) return;
@@ -188,6 +265,35 @@ export function SyncAssistantModal({
     }
   }, [duration, getPlaybackTime, lyrics.length, mode, onPause, tapLead]);
 
+  useEffect(() => {
+    onPreviewChange?.(
+      isOpen && mode === 'review'
+        ? applyTimingOffset(liveLyrics, timingOffset, duration)
+        : null
+    );
+  }, [duration, isOpen, liveLyrics, mode, onPreviewChange, timingOffset]);
+
+  const adjustedPreviewLyrics = mode === 'review'
+    ? applyTimingOffset(liveLyrics, timingOffset, duration)
+    : liveLyrics;
+  const activePreviewLyric = adjustedPreviewLyrics.find(
+    lyric => currentTime >= lyric.startTime && currentTime <= lyric.endTime
+  );
+
+  const updateReviewLyric = (id: string, updates: Partial<Lyric>) => {
+    const updated = liveLyrics.map((lyric) => lyric.id === id ? { ...lyric, ...updates } : lyric);
+    setLiveLyrics(updated);
+    liveLyricsRef.current = updated;
+  };
+
+  const resetReview = () => {
+    const clonedLyrics = lyrics.map((lyric) => ({ ...lyric }));
+    setLiveLyrics(clonedLyrics);
+    liveLyricsRef.current = clonedLyrics;
+    setTimingOffset(0);
+    onSeek(0);
+  };
+
   // Spacebar support for live sync
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -206,10 +312,12 @@ export function SyncAssistantModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div className="bg-[#0A0A0C] border border-white/10 rounded-lg p-6 w-full max-w-xl shadow-2xl">
+      <div className={`bg-[#0A0A0C] border border-white/10 rounded-lg p-6 w-full max-h-[92vh] overflow-hidden shadow-2xl ${
+        mode === 'review' ? 'max-w-6xl' : 'max-w-xl'
+      }`}>
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-xl font-display font-bold text-white">Sync Assistant</h2>
-          <button onClick={() => { onPause(); onClose(); }} className="text-white/40 hover:text-white transition">
+          <button onClick={closeWithoutApplying} className="text-white/40 hover:text-white transition">
             &times;
           </button>
         </div>
@@ -239,6 +347,29 @@ export function SyncAssistantModal({
                 </span>
               </div>
             </div>
+
+            {alignmentError && (
+              <div className="rounded border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-100">
+                {alignmentError}
+              </div>
+            )}
+
+            <button
+              onClick={handleAIAlign}
+              disabled={isAligning || lyrics.length === 0 || (!audioFile && mediaType !== 'video')}
+              className="w-full flex items-center gap-4 p-4 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/30 transition text-left disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <div className="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center flex-shrink-0">
+                <Check className="w-5 h-5 text-emerald-300" />
+              </div>
+              <div>
+                <h3 className="text-white font-medium mb-1">AI Forced Align</h3>
+                <p className="text-xs text-white/50">
+                  Uses the current lyrics as the transcript and aligns them to the uploaded audio/video vocals.
+                  {isAligning ? ' This can take several minutes the first time.' : ''}
+                </p>
+              </div>
+            </button>
             
             <button 
               onClick={handleAutoDistribute}
@@ -324,82 +455,141 @@ export function SyncAssistantModal({
             </div>
           </div>
         ) : (
-          <div className="space-y-5">
-            <div>
-              <h3 className="text-base font-medium text-white">Review this take</h3>
-              <p className="mt-1 text-sm text-white/50">
-                Apply a global correction before saving, or redo the take if the timing is inconsistent.
-              </p>
+          <div className="grid min-h-0 grid-cols-1 gap-5 lg:grid-cols-[1.2fr_0.8fr]">
+            <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-white/10 bg-white/[0.03]">
+              <div className="border-b border-white/10 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-medium text-white">Review synced lyrics</h3>
+                    <p className="mt-1 text-xs text-white/50">
+                      Bump the whole set first, then fine-tune individual lines before applying.
+                    </p>
+                    {alignmentSummary && (
+                      <p className="mt-2 text-xs text-emerald-300">{alignmentSummary}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {[-1, -0.5, -0.1, 0.1, 0.5, 1].map((delta) => (
+                      <button
+                        key={delta}
+                        onClick={() => setTimingOffset((value) => Number((value + delta).toFixed(2)))}
+                        className="rounded border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1.5 font-mono text-xs text-indigo-200 hover:bg-indigo-500/25"
+                        title={`Move every lyric ${delta > 0 ? 'later' : 'earlier'} by ${Math.abs(delta)} seconds`}
+                      >
+                        {delta > 0 ? '+' : ''}{delta}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                  <span className="text-xs text-white/40">Offset</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    value={timingOffset}
+                    onChange={(event) => setTimingOffset(Number(event.target.value) || 0)}
+                    className="w-24 rounded border border-white/10 bg-black/30 px-3 py-1.5 text-center font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                  <span className="text-xs text-white/40">seconds. Negative moves lyrics earlier.</span>
+                </div>
+              </div>
+
+              <div className="custom-scrollbar max-h-[48vh] flex-1 space-y-2 overflow-y-auto p-3">
+                {liveLyrics.map((lyric, index) => {
+                  const adjusted = adjustedPreviewLyrics.find((item) => item.id === lyric.id) ?? lyric;
+                  const isActive = currentTime >= adjusted.startTime && currentTime <= adjusted.endTime;
+                  return (
+                    <div
+                      key={lyric.id}
+                      className={`rounded border p-3 transition ${isActive ? 'border-indigo-500/40 bg-indigo-500/10' : 'border-white/10 bg-black/20'}`}
+                    >
+                      <textarea
+                        value={lyric.text}
+                        onChange={(event) => updateReviewLyric(lyric.id, { text: event.target.value })}
+                        className="min-h-9 w-full resize-none border-none bg-transparent p-0 text-sm font-medium text-white focus:outline-none focus:ring-0"
+                      />
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                        <Clock className="h-3.5 w-3.5 text-white/35" />
+                        <span className="w-7 text-white/35">{index + 1}</span>
+                        <input
+                          type="number"
+                          step="0.05"
+                          value={Number(lyric.startTime).toString()}
+                          onChange={(event) => updateReviewLyric(lyric.id, { startTime: parseFloat(event.target.value) || 0 })}
+                          className="w-20 rounded border border-white/10 bg-[#0D0D10] px-2 py-1 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                        />
+                        <span className="text-white/40">→</span>
+                        <input
+                          type="number"
+                          step="0.05"
+                          value={Number(lyric.endTime).toString()}
+                          onChange={(event) => updateReviewLyric(lyric.id, { endTime: parseFloat(event.target.value) || 0 })}
+                          className="w-20 rounded border border-white/10 bg-[#0D0D10] px-2 py-1 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+                        />
+                        <button
+                          onClick={() => onSeek(adjusted.startTime)}
+                          className="ml-auto font-medium text-indigo-300 transition hover:text-indigo-200"
+                        >
+                          Preview line
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-white/10 bg-black/20 p-3 custom-scrollbar">
-              {liveLyrics.map((lyric, index) => (
-                <button
-                  key={lyric.id}
-                  onClick={() => onSeek(clampTime(lyric.startTime + timingOffset, duration))}
-                  className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left text-xs hover:bg-white/5"
-                >
-                  <span className="w-12 flex-shrink-0 font-mono text-indigo-300">
-                    {Math.max(0, lyric.startTime + timingOffset).toFixed(2)}s
-                  </span>
-                  <span className="truncate text-white/70">{index + 1}. {lyric.text}</span>
-                </button>
-              ))}
-            </div>
+            <div className="flex min-h-0 flex-col gap-4">
+              <div className="flex min-h-56 flex-col justify-center rounded-lg border border-white/10 bg-gradient-to-b from-white/[0.06] to-white/[0.02] p-5 text-center">
+                <div className="mb-4 font-mono text-xs text-white/40">Preview at {formatTime(currentTime)}</div>
+                <div className="flex min-h-24 items-center justify-center px-4 font-display text-3xl font-bold uppercase text-white drop-shadow-lg">
+                  {activePreviewLyric?.text || <span className="text-white/25">No lyric at this time</span>}
+                </div>
+                <p className="mt-4 text-xs text-white/40">
+                  The main player and timeline are previewing this timing until you apply or close.
+                </p>
+              </div>
 
-            <div className="rounded-lg border border-white/10 bg-white/5 p-4">
-              <label className="block text-sm font-medium text-white mb-2">
-                Global timing correction
-              </label>
-              <div className="flex items-center gap-2">
+              <div className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                <h3 className="text-sm font-semibold text-white">Playback check</h3>
+                <div className="flex gap-2">
+                  <button
+                    onClick={isPlaying ? onPause : onPlay}
+                    className="flex flex-1 items-center justify-center gap-2 rounded bg-white py-2 text-sm font-semibold text-black transition hover:bg-white/90"
+                  >
+                    {isPlaying ? <Square className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                    {isPlaying ? 'Pause Preview' : 'Play Preview'}
+                  </button>
+                  <button
+                    onClick={() => onSeek(0)}
+                    className="rounded border border-white/10 bg-white/5 px-3 py-2 text-sm text-white transition hover:bg-white/10"
+                  >
+                    Start
+                  </button>
+                </div>
+                <p className="text-xs text-white/45">If everything is late, use a negative bump. If lyrics appear too early, use a positive bump.</p>
+              </div>
+
+              <div className="mt-auto flex gap-3">
                 <button
-                  onClick={() => setTimingOffset((value) => Number((value - 0.5).toFixed(2)))}
-                  className="rounded border border-white/10 bg-white/5 px-2 py-2 text-xs text-white hover:bg-white/10"
+                  onClick={resetReview}
+                  className="flex flex-1 items-center justify-center gap-2 rounded border border-white/10 bg-white/5 py-2.5 text-sm font-medium text-white hover:bg-white/10"
                 >
-                  −0.5
+                  <RotateCcw className="h-4 w-4" /> Reset
                 </button>
                 <button
-                  onClick={() => setTimingOffset((value) => Number((value - 0.1).toFixed(2)))}
-                  className="rounded border border-white/10 bg-white/5 px-3 py-2 text-white hover:bg-white/10"
+                  onClick={startLiveSync}
+                  className="flex-1 rounded border border-white/10 bg-white/5 py-2.5 text-sm font-medium text-white hover:bg-white/10"
                 >
-                  −0.1
-                </button>
-                <input
-                  type="number"
-                  step="0.05"
-                  value={timingOffset}
-                  onChange={(event) => setTimingOffset(Number(event.target.value) || 0)}
-                  className="min-w-0 flex-1 rounded bg-black/30 border border-white/10 px-3 py-2 text-center text-sm text-white font-mono focus:outline-none focus:border-indigo-500"
-                />
-                <button
-                  onClick={() => setTimingOffset((value) => Number((value + 0.1).toFixed(2)))}
-                  className="rounded border border-white/10 bg-white/5 px-3 py-2 text-white hover:bg-white/10"
-                >
-                  +0.1
+                  Redo Take
                 </button>
                 <button
-                  onClick={() => setTimingOffset((value) => Number((value + 0.5).toFixed(2)))}
-                  className="rounded border border-white/10 bg-white/5 px-2 py-2 text-xs text-white hover:bg-white/10"
+                  onClick={() => commitSyncedLyrics(liveLyricsRef.current)}
+                  className="flex flex-[1.2] items-center justify-center gap-2 rounded bg-indigo-600 py-2.5 text-sm font-medium text-white hover:bg-indigo-500"
                 >
-                  +0.5
+                  <Check className="h-4 w-4" /> Apply Timing
                 </button>
               </div>
-              <p className="mt-2 text-xs text-white/40">Negative values move every lyric earlier.</p>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                onClick={startLiveSync}
-                className="flex-1 rounded border border-white/10 bg-white/5 py-2.5 text-sm font-medium text-white hover:bg-white/10"
-              >
-                Redo Take
-              </button>
-              <button
-                onClick={() => commitSyncedLyrics(liveLyricsRef.current)}
-                className="flex flex-1 items-center justify-center gap-2 rounded bg-indigo-600 py-2.5 text-sm font-medium text-white hover:bg-indigo-500"
-              >
-                <Check className="h-4 w-4" /> Apply Timing
-              </button>
             </div>
           </div>
         )}

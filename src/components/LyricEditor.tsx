@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Plus, Trash2, AlignLeft, Type, Clock } from 'lucide-react';
 import { Lyric } from '../types';
-import { formatTime, generateId } from '../utils';
+import { generateId } from '../utils';
 
 interface LyricEditorProps {
   lyrics: Lyric[];
@@ -12,7 +12,10 @@ interface LyricEditorProps {
   onOpenSync: () => void;
 }
 
+const clampTime = (time: number) => Math.max(0, Number(time.toFixed(2)));
+
 export function LyricEditor({ lyrics, currentTime, onUpdate, onSeek, onOpenBulk, onOpenSync }: LyricEditorProps) {
+  const [customShift, setCustomShift] = useState('0.25');
   
   const handleAdd = () => {
     const newLyric: Lyric = {
@@ -33,33 +36,102 @@ export function LyricEditor({ lyrics, currentTime, onUpdate, onSeek, onOpenBulk,
     onUpdate(lyrics.filter(l => l.id !== id));
   };
 
+  const shiftAllLyrics = (delta: number) => {
+    if (!Number.isFinite(delta) || delta === 0) return;
+    onUpdate(
+      lyrics
+        .map((lyric) => {
+          const lyricDuration = Math.max(0.1, lyric.endTime - lyric.startTime);
+          const startTime = clampTime(lyric.startTime + delta);
+          return {
+            ...lyric,
+            startTime,
+            endTime: clampTime(startTime + lyricDuration)
+          };
+        })
+        .sort((a, b) => a.startTime - b.startTime)
+    );
+  };
+
+  const handleCustomShift = (direction: -1 | 1) => {
+    const amount = Math.abs(parseFloat(customShift));
+    if (!Number.isFinite(amount) || amount === 0) return;
+    shiftAllLyrics(direction * amount);
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#0D0D10] overflow-hidden">
-      <div className="p-4 border-b border-white/10 flex items-center justify-between bg-[#0D0D10] z-10">
-        <h2 className="text-sm font-semibold flex items-center gap-2 text-white/40 uppercase tracking-widest">
-          <AlignLeft className="w-4 h-4 text-indigo-400" /> Track Lyrics
-        </h2>
-        <div className="flex gap-2">
-          <button
-            onClick={onOpenSync}
-            className="px-2 py-1.5 bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/50 text-indigo-300 rounded transition flex items-center gap-1 text-[10px] font-medium uppercase tracking-widest"
-            title="Auto/Live Sync Tools"
-          >
-            Sync
-          </button>
-          <button
-            onClick={onOpenBulk}
-            className="px-2 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 rounded transition flex items-center gap-1 text-[10px] font-medium uppercase tracking-widest"
-            title="Bulk Import Lyrics"
-          >
-            Bulk
-          </button>
-          <button
-            onClick={handleAdd}
-            className="p-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded transition flex items-center gap-1 text-xs font-medium"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Block
-          </button>
+      <div className="p-4 border-b border-white/10 bg-[#0D0D10] z-10 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold flex items-center gap-2 text-white/40 uppercase tracking-widest">
+            <AlignLeft className="w-4 h-4 text-indigo-400" /> Track Lyrics
+          </h2>
+          <div className="flex gap-2">
+            <button
+              onClick={onOpenSync}
+              className="px-2 py-1.5 bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/50 text-indigo-300 rounded transition flex items-center gap-1 text-[10px] font-medium uppercase tracking-widest"
+              title="Auto/Live Sync Tools"
+            >
+              Sync
+            </button>
+            <button
+              onClick={onOpenBulk}
+              className="px-2 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 rounded transition flex items-center gap-1 text-[10px] font-medium uppercase tracking-widest"
+              title="Bulk Import Lyrics"
+            >
+              Bulk
+            </button>
+            <button
+              onClick={handleAdd}
+              className="p-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white rounded transition flex items-center gap-1 text-xs font-medium"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Block
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2">
+          <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-white/35 mb-2">
+            <Clock className="w-3.5 h-3.5 text-indigo-400" /> Bump all timing
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {[-1, -0.5, -0.1, 0.1, 0.5, 1].map((delta) => (
+              <button
+                key={delta}
+                onClick={() => shiftAllLyrics(delta)}
+                disabled={lyrics.length === 0}
+                className="px-2 py-1 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-white/5 border border-white/10 rounded text-[10px] text-white/70 font-mono transition"
+                title={`Move every lyric ${delta > 0 ? 'later' : 'earlier'} by ${Math.abs(delta)} seconds`}
+              >
+                {delta > 0 ? '+' : ''}{delta}s
+              </button>
+            ))}
+            <div className="ml-auto flex items-center gap-1">
+              <button
+                onClick={() => handleCustomShift(-1)}
+                disabled={lyrics.length === 0}
+                className="px-2 py-1 bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-30 border border-indigo-500/30 rounded text-[10px] text-indigo-200 font-mono transition"
+              >
+                -
+              </button>
+              <input
+                type="number"
+                min="0"
+                step="0.05"
+                value={customShift}
+                onChange={(e) => setCustomShift(e.target.value)}
+                className="w-14 bg-[#0D0D10] border border-white/10 rounded px-1.5 py-1 text-[10px] text-white font-mono focus:border-indigo-500 focus:outline-none"
+                title="Custom bump amount in seconds"
+              />
+              <button
+                onClick={() => handleCustomShift(1)}
+                disabled={lyrics.length === 0}
+                className="px-2 py-1 bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-30 border border-indigo-500/30 rounded text-[10px] text-indigo-200 font-mono transition"
+              >
+                +
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
