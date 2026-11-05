@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TopBar } from './components/TopBar';
 import { VideoPlayer } from './components/VideoPlayer';
 import { LyricEditor } from './components/LyricEditor';
+import { Storyboard } from './components/Storyboard';
 import { Timeline } from './components/Timeline';
 import { ExportModal } from './components/ExportModal';
 import { BulkLyricModal } from './components/BulkLyricModal';
@@ -10,6 +11,8 @@ import { Lyric, ProjectSettings, RenderTimeline } from './types';
 import { DEFAULT_SETTINGS, normalizeProjectSettings } from './stylePresets';
 
 export default function App() {
+  const [customCuts, setCustomCuts] = useState<number[]>([]);
+  const [savedStoryboard, setSavedStoryboard] = useState<{ names: string[]; cuts: number[] }>();
   const [mediaUrls, setMediaUrls] = useState<string[]>([]);
   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
   const [mediaType, setMediaType] = useState<'video' | 'image' | null>(null);
@@ -77,15 +80,28 @@ export default function App() {
       ? videoDuration
       : projectDuration;
 
+  const cuts = useMemo(() => {
+    const count = mediaFiles.length;
+    if (mediaType !== 'image' || count < 2) return [];
+    if (customCuts.length === count - 1) return customCuts;
+    return Array.from({ length: count - 1 }, (_, index) => (index + 1) / count);
+  }, [customCuts, mediaFiles.length, mediaType]);
+
   const slideDurations = useMemo(() => {
     if (mediaType !== 'image' || mediaFiles.length === 0 || duration <= 0) return undefined;
-    const equalDuration = duration / mediaFiles.length;
-    return mediaFiles.map((_, index) => (
-      index === mediaFiles.length - 1
-        ? duration - (equalDuration * index)
-        : equalDuration
-    ));
-  }, [duration, mediaFiles, mediaType]);
+    return [...cuts, 1].map((end, index) => (end - (cuts[index - 1] ?? 0)) * duration);
+  }, [cuts, duration, mediaFiles.length, mediaType]);
+
+  const moveScene = (from: number, to: number) => {
+    const move = <T,>(items: T[]) => {
+      const next = [...items];
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return next;
+    };
+    setMediaFiles(move);
+    setMediaUrls(move);
+  };
 
   const renderTimeline = useMemo<RenderTimeline | null>(() => {
     if (!mediaType) return null;
@@ -123,6 +139,7 @@ export default function App() {
     if (files.length === 0) return;
     const isVideo = files[0].type.startsWith('video/');
     if (isVideo) {
+      setCustomCuts([]);
       mediaUrls.forEach((url) => URL.revokeObjectURL(url));
       setMediaUrls([URL.createObjectURL(files[0])]);
       setMediaFiles([files[0]]);
@@ -132,10 +149,24 @@ export default function App() {
       updateCurrentTime(0);
       setSeekTrigger(prev => prev + 1);
     } else {
-      const imageFiles = files.filter(f => f.type.startsWith('image/'));
+      let imageFiles = files.filter(f => f.type.startsWith('image/'));
+      let restoredCuts: number[] = [];
+      if (savedStoryboard && imageFiles.length === savedStoryboard.names.length) {
+        const remaining = [...imageFiles];
+        const ordered = savedStoryboard.names.map((name) => {
+          const index = remaining.findIndex((file) => file.name === name);
+          return index === -1 ? undefined : remaining.splice(index, 1)[0];
+        });
+        if (ordered.every((file): file is File => file !== undefined)) {
+          imageFiles = ordered;
+          restoredCuts = savedStoryboard.cuts;
+          setSavedStoryboard(undefined);
+        }
+      }
       const urls = imageFiles.map(f => URL.createObjectURL(f));
       if (urls.length > 0) {
         mediaUrls.forEach((url) => URL.revokeObjectURL(url));
+        setCustomCuts(restoredCuts);
         setMediaUrls(urls);
         setMediaFiles(imageFiles);
         setMediaType('image');
@@ -163,6 +194,7 @@ export default function App() {
       lyrics,
       settings,
       timeline: renderTimeline,
+      storyboard: savedStoryboard ?? (mediaType === 'image' ? { names: mediaFiles.map((file) => file.name), cuts } : undefined),
     };
     const blob = new Blob([JSON.stringify(projectData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -189,6 +221,23 @@ export default function App() {
         }
         if (projectData.settings) {
           setSettings(normalizeProjectSettings(projectData.settings));
+        }
+        const storyboard = projectData.storyboard;
+        if (Array.isArray(storyboard?.names) && storyboard.names.length > 0
+          && storyboard.names.every((name: unknown) => typeof name === 'string')
+          && Array.isArray(storyboard.cuts) && storyboard.cuts.length === storyboard.names.length - 1
+          && storyboard.cuts.every((cut: unknown, index: number) => typeof cut === 'number'
+            && cut > (storyboard.cuts[index - 1] ?? 0) && cut < 1)) {
+          setSavedStoryboard(storyboard);
+          setCustomCuts([]);
+          if (mediaType === 'image' && storyboard.names.length === mediaFiles.length
+            && mediaFiles.every((file, index) => file.name === storyboard.names[index])) {
+            setCustomCuts(storyboard.cuts);
+            setSavedStoryboard(undefined);
+          }
+        } else {
+          setSavedStoryboard(undefined);
+          setCustomCuts([]);
         }
         if (Number(projectData.timeline?.projectDuration) > 0) {
           setProjectDuration(Number(projectData.timeline.projectDuration));
@@ -252,7 +301,8 @@ export default function App() {
       <main className="flex-1 flex flex-col md:flex-row overflow-hidden">
         {/* Left Sidebar: Editor */}
         <div className="w-full md:w-80 lg:w-96 flex-shrink-0 h-[40vh] md:h-full z-10 border-r border-white/5 bg-[#0D0D10]">
-          <LyricEditor 
+          <LyricEditor
+            settings={settings}
             lyrics={lyrics}
             currentTime={currentTime}
             onUpdate={setLyrics}
@@ -291,6 +341,13 @@ export default function App() {
               getAppTime={getAppTime}
             />
             
+            {savedStoryboard && (
+              <p className="mt-3 text-sm text-indigo-200">Re-upload the saved storyboard’s images to restore their order and cuts.</p>
+            )}
+            {mediaType === 'image' && mediaFiles.length > 1 && duration > 0 && (
+              <Storyboard urls={mediaUrls} files={mediaFiles} cuts={cuts} duration={duration}
+                onChange={setCustomCuts} onMove={moveScene} onSeek={handleSeek} />
+            )}
             <Timeline 
               lyrics={visibleLyrics}
               duration={duration}

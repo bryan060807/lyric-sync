@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { Plus, Trash2, AlignLeft, Type, Clock } from 'lucide-react';
-import { Lyric } from '../types';
+import { LyricAppearanceEditor } from './LyricAppearanceEditor';
+import { Lyric, ProjectSettings } from '../types';
 import { generateId } from '../utils';
 
 interface LyricEditorProps {
   lyrics: Lyric[];
+  settings: ProjectSettings;
   currentTime: number;
   onUpdate: (lyrics: Lyric[]) => void;
   onSeek: (time: number) => void;
@@ -14,7 +16,7 @@ interface LyricEditorProps {
 
 const clampTime = (time: number) => Math.max(0, Number(time.toFixed(2)));
 
-export function LyricEditor({ lyrics, currentTime, onUpdate, onSeek, onOpenBulk, onOpenSync }: LyricEditorProps) {
+export function LyricEditor({ lyrics, settings, currentTime, onUpdate, onSeek, onOpenBulk, onOpenSync }: LyricEditorProps) {
   const [customShift, setCustomShift] = useState('0.25');
   
   const handleAdd = () => {
@@ -222,6 +224,8 @@ export function LyricEditor({ lyrics, currentTime, onUpdate, onSeek, onOpenBulk,
                       Jump to Time
                     </button>
                   </div>
+                  <LyricAppearanceEditor appearance={lyric.appearance} project={settings}
+                    onChange={(appearance) => updateLyric(lyric.id, { appearance })} />
                 </div>
               </div>
             );

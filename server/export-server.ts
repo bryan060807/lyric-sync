@@ -18,7 +18,7 @@ import type {
   RenderTimeline,
   TimelineMaster,
 } from '../src/types';
-import { normalizeProjectSettings } from '../src/stylePresets';
+import { normalizeProjectSettings, resolveLyricAppearance } from '../src/stylePresets';
 
 interface RenderPlan {
   mediaType: MediaType;
@@ -241,29 +241,6 @@ async function writeAssFile(project: ExportProjectPayload, plan: RenderPlan, fil
   // LyricSync JSON remains the editable project format. ASS is a temporary,
   // generated render intermediate used only to burn lyric overlays into export.
   const { width, height } = renderResolutionFor(project.settings, project.exportOptions.quality);
-  const requestedFontSize = Number(project.settings.fontSize);
-  const baseFontSize = Number.isFinite(requestedFontSize) ? requestedFontSize : 72;
-  const fontSize = Math.round(Math.max(24, Math.min(120, baseFontSize)) * (height / 1080));
-  const verticalPosition = Math.min(100, Math.max(0, Number(project.settings.verticalPosition)));
-  const positionX = Math.round(width / 2);
-  const desiredY = Math.round(height * (verticalPosition / 100));
-  const positionY = Math.max(Math.round(fontSize / 2), Math.min(height - Math.round(fontSize / 2), desiredY));
-  const primaryColor = escapeAssColor(project.settings.fontColor);
-  const outlineColor = escapeAssColor(project.settings.outlineColor || '#000000');
-  const shadowColor = escapeAssColor(project.settings.shadowColor || '#000000', 0.12);
-  const backgroundColor = escapeAssColor(
-    project.settings.backgroundColor || '#000000',
-    1 - project.settings.backgroundOpacity,
-  );
-  const glowAlpha = 1 - Math.min(0.82, project.settings.glowIntensity * 0.55);
-  const glowColor = escapeAssColor(project.settings.glowColor || '#ffffff', glowAlpha);
-  const fontFamily = String(project.settings.fontFamily || 'Montserrat').replace(/,/g, ' ').trim() || 'Montserrat';
-  const outlineWidth = Math.max(0, Math.min(8, Number(project.settings.outlineWidth) || 0));
-  const spacing = Math.max(-4, Math.min(12, Number(project.settings.letterSpacing) || 0));
-  const lineHeightScale = Math.max(75, Math.min(150, Math.round(project.settings.lineHeight * 100)));
-  const backgroundPadding = Math.max(4, Math.min(16, Math.round(4 + project.settings.backgroundRadius / 8)));
-  const glowOutline = Math.max(1, Math.min(10, outlineWidth + project.settings.glowIntensity * 4));
-
   const lines = [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -273,15 +250,14 @@ async function writeAssFile(project: ExportProjectPayload, plan: RenderPlan, fil
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontFamily},${fontSize},${primaryColor},&H000000FF,${outlineColor},&HFF000000,${assWeight(project.settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,1,${outlineWidth},0,5,80,80,0,1`,
-    `Style: Shadow,${fontFamily},${fontSize},${shadowColor},&H000000FF,${shadowColor},&HFF000000,${assWeight(project.settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,1,0,0,5,80,80,0,1`,
-    `Style: Glow,${fontFamily},${fontSize},${glowColor},&H000000FF,${glowColor},&HFF000000,${assWeight(project.settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,1,${glowOutline},0,5,80,80,0,1`,
-    `Style: Box,${fontFamily},${fontSize},&HFF000000,&HFF000000,${backgroundColor},${backgroundColor},${assWeight(project.settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,3,${backgroundPadding},0,5,80,80,0,1`,
+  ];
+  const events = [
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
 
+  const styleIds = new Map<string, number>();
   const sortedLyrics = [...project.lyrics].sort((a, b) => a.startTime - b.startTime);
   for (const lyric of sortedLyrics) {
     if (!lyric.text?.trim()) continue;
@@ -289,24 +265,60 @@ async function writeAssFile(project: ExportProjectPayload, plan: RenderPlan, fil
     if (start >= plan.renderDuration) continue;
     const end = Math.min(plan.renderDuration, Math.max(start + 0.1, lyric.endTime));
     const duration = end - start;
-    const text = transformLyricText(lyric.text, project.settings);
-    const animationTags = assAnimationTags(project.settings, positionX, positionY, duration);
-    if (project.settings.backgroundEnabled) {
-      lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Box,,0,0,0,,{${animationTags}}${text}`);
+    const { settings, x, y, rotation } = resolveLyricAppearance(project.settings, lyric.appearance);
+    const fontSize = Math.round(settings.fontSize * (height / 1080));
+    const positionX = Math.round(width * x / 100);
+    const desiredY = Math.round(height * y / 100);
+    const positionY = lyric.appearance
+      ? desiredY
+      : Math.max(Math.round(fontSize / 2), Math.min(height - Math.round(fontSize / 2), desiredY));
+    const styleKey = JSON.stringify(settings);
+    let styleId = styleIds.get(styleKey);
+    if (styleId === undefined) {
+      styleId = styleIds.size;
+      styleIds.set(styleKey, styleId);
+      const primaryColor = escapeAssColor(settings.fontColor);
+      const outlineColor = escapeAssColor(settings.outlineColor || '#000000');
+      const shadowColor = escapeAssColor(settings.shadowColor || '#000000', 0.12);
+      const backgroundColor = escapeAssColor(
+        settings.backgroundColor || '#000000',
+        1 - settings.backgroundOpacity,
+      );
+      const glowAlpha = 1 - Math.min(0.82, settings.glowIntensity * 0.55);
+      const glowColor = escapeAssColor(settings.glowColor || '#ffffff', glowAlpha);
+      const fontFamily = String(settings.fontFamily || 'Montserrat').replace(/,/g, ' ').trim() || 'Montserrat';
+      const outlineWidth = Math.max(0, Math.min(8, Number(settings.outlineWidth) || 0));
+      const spacing = Math.max(-4, Math.min(12, Number(settings.letterSpacing) || 0));
+      const lineHeightScale = Math.max(75, Math.min(150, Math.round(settings.lineHeight * 100)));
+      const backgroundPadding = Math.max(4, Math.min(16, Math.round(4 + settings.backgroundRadius / 8)));
+      const glowOutline = Math.max(1, Math.min(10, outlineWidth + settings.glowIntensity * 4));
+
+      lines.push(
+        `Style: Default${styleId},${fontFamily},${fontSize},${primaryColor},&H000000FF,${outlineColor},&HFF000000,${assWeight(settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,1,${outlineWidth},0,5,80,80,0,1`,
+        `Style: Shadow${styleId},${fontFamily},${fontSize},${shadowColor},&H000000FF,${shadowColor},&HFF000000,${assWeight(settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,1,0,0,5,80,80,0,1`,
+        `Style: Glow${styleId},${fontFamily},${fontSize},${glowColor},&H000000FF,${glowColor},&HFF000000,${assWeight(settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,1,${glowOutline},0,5,80,80,0,1`,
+        `Style: Box${styleId},${fontFamily},${fontSize},&HFF000000,&HFF000000,${backgroundColor},${backgroundColor},${assWeight(settings.textWeight)},0,0,0,100,${lineHeightScale},${spacing},0,3,${backgroundPadding},0,5,80,80,0,1`,
+      );
     }
-    if (project.settings.shadowBlur > 0 || project.settings.shadowOffsetY !== 0) {
-      const shadowY = positionY + Math.round(project.settings.shadowOffsetY);
-      const shadowTags = `\\pos(${positionX},${shadowY})\\blur${Math.max(0, project.settings.shadowBlur / 4).toFixed(1)}\\fad(180,160)`;
-      lines.push(`Dialogue: 1,${assTime(start)},${assTime(end)},Shadow,,0,0,0,,{${shadowTags}}${text}`);
+    const text = transformLyricText(lyric.text, settings);
+    const rotationTag = rotation ? `\\frz${-rotation}` : '';
+    const animationTags = assAnimationTags(settings, positionX, positionY, duration) + rotationTag;
+    if (settings.backgroundEnabled) {
+      events.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Box${styleId},,0,0,0,,{${animationTags}}${text}`);
     }
-    if (project.settings.glowIntensity > 0) {
-      const glowTags = `${animationTags}\\blur${(1.5 + project.settings.glowIntensity * 5).toFixed(1)}`;
-      lines.push(`Dialogue: 2,${assTime(start)},${assTime(end)},Glow,,0,0,0,,{${glowTags}}${text}`);
+    if (settings.shadowBlur > 0 || settings.shadowOffsetY !== 0) {
+      const shadowY = positionY + Math.round(settings.shadowOffsetY);
+      const shadowTags = `\\pos(${positionX},${shadowY})\\blur${Math.max(0, settings.shadowBlur / 4).toFixed(1)}\\fad(180,160)`;
+      events.push(`Dialogue: 1,${assTime(start)},${assTime(end)},Shadow${styleId},,0,0,0,,{${shadowTags}${rotationTag}}${text}`);
     }
-    lines.push(`Dialogue: 3,${assTime(start)},${assTime(end)},Default,,0,0,0,,{${animationTags}}${text}`);
+    if (settings.glowIntensity > 0) {
+      const glowTags = `${animationTags}\\blur${(1.5 + settings.glowIntensity * 5).toFixed(1)}`;
+      events.push(`Dialogue: 2,${assTime(start)},${assTime(end)},Glow${styleId},,0,0,0,,{${glowTags}}${text}`);
+    }
+    events.push(`Dialogue: 3,${assTime(start)},${assTime(end)},Default${styleId},,0,0,0,,{${animationTags}}${text}`);
   }
 
-  await fs.writeFile(filePath, `${lines.join('\n')}\n`, 'utf-8');
+  await fs.writeFile(filePath, `${[...lines, ...events].join('\n')}\n`, 'utf-8');
 }
 
 function subtitlesFilter(assPath: string) {
@@ -531,14 +543,25 @@ function buildImageExportArgs(
   videoEncoder: VideoEncoder,
 ) {
   const { width, height } = renderResolutionFor(project.settings, project.exportOptions.quality);
-  const outputFps = String(project.exportOptions.fps);
+  const fps = project.exportOptions.fps;
+  const outputFps = String(fps);
+  // Quantize cumulative cut times so rounding each slide cannot shift later cuts.
+  let elapsed = 0;
+  let previousFrame = 0;
+  const frameCounts = plan.slideDurations.map((seconds) => {
+    elapsed += seconds;
+    const endFrame = Math.max(previousFrame + 1, Math.ceil(elapsed * fps - 1e-8));
+    const count = endFrame - previousFrame;
+    previousFrame = endFrame;
+    return count;
+  });
   const args = ['-y'];
 
   for (const [index, file] of mediaFiles.entries()) {
     args.push(
       '-loop', '1',
       '-framerate', outputFps,
-      '-t', plan.slideDurations[index].toFixed(3),
+      '-t', (frameCounts[index] / fps).toFixed(6),
       '-i', file.path,
     );
   }
@@ -551,8 +574,7 @@ function buildImageExportArgs(
   }
 
   const imageFilters = mediaFiles.map((_, index) => {
-    const slideDuration = plan.slideDurations[index].toFixed(3);
-    return `[${index}:v]${baseVideoFilter(width, height)},fps=${outputFps},trim=duration=${slideDuration},setpts=PTS-STARTPTS[v${index}]`;
+    return `[${index}:v]${baseVideoFilter(width, height)},fps=${outputFps},trim=end_frame=${frameCounts[index]},setpts=PTS-STARTPTS[v${index}]`;
   });
   const concatInputs = mediaFiles.map((_, index) => `[v${index}]`).join('');
   const watermark = project.exportOptions.watermark;

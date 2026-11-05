@@ -1,5 +1,6 @@
 import {
   AspectRatio,
+  LyricAppearance,
   LyricFontFamily,
   ProjectSettings,
   Resolution,
@@ -164,11 +165,11 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
 
 const RESOLUTIONS: Resolution[] = ['1080p', '4K'];
 const ASPECT_RATIOS: AspectRatio[] = ['16:9', '9:16', '1:1'];
-const FONT_FAMILIES: LyricFontFamily[] = ['Montserrat', 'Arial', 'Impact', 'Georgia', 'Trebuchet MS', 'Courier New'];
+export const FONT_FAMILIES: LyricFontFamily[] = ['Montserrat', 'Arial', 'Impact', 'Georgia', 'Trebuchet MS', 'Courier New'];
 const STYLE_PRESET_KEYS = Object.keys(STYLE_PRESETS) as TextStylePreset[];
-const TEXT_ANIMATIONS: TextAnimation[] = ['fade-up', 'slide-up', 'pop', 'scale-punch', 'glow-pulse'];
+export const TEXT_ANIMATIONS: TextAnimation[] = ['fade-up', 'slide-up', 'pop', 'scale-punch', 'glow-pulse'];
 const TEXT_TRANSFORMS: TextTransform[] = ['none', 'uppercase'];
-const TEXT_WEIGHTS: TextWeight[] = ['normal', 'bold', 'extrabold'];
+export const TEXT_WEIGHTS: TextWeight[] = ['normal', 'bold', 'extrabold'];
 
 function choice<T extends string>(value: unknown, values: T[], fallback: T): T {
   return values.includes(value as T) ? value as T : fallback;
@@ -227,5 +228,27 @@ export function applyStylePreset(settings: ProjectSettings, preset: TextStylePre
     ...settings,
     ...STYLE_PRESETS[preset],
     textStylePreset: preset,
+  };
+}
+
+export function resolveLyricAppearance(project: ProjectSettings, appearance?: LyricAppearance) {
+  const preset = choice(appearance?.textStylePreset, STYLE_PRESET_KEYS, project.textStylePreset);
+  const base = appearance?.textStylePreset === preset
+    ? applyStylePreset(project, preset)
+    : project;
+  const settings = normalizeProjectSettings({
+    ...base,
+    fontFamily: choice(appearance?.fontFamily, FONT_FAMILIES, base.fontFamily),
+    fontSize: clamp(appearance?.fontSize, 24, 120, base.fontSize),
+    fontColor: color(appearance?.fontColor, base.fontColor),
+    textWeight: choice(appearance?.textWeight, TEXT_WEIGHTS, base.textWeight),
+    textAnimation: choice(appearance?.textAnimation, TEXT_ANIMATIONS, base.textAnimation),
+  });
+  return {
+    settings,
+    x: clamp(appearance?.x, 0, 100, 50),
+    y: clamp(appearance?.y, 0, 100, settings.verticalPosition),
+    rotation: appearance?.orientation === 'vertical-down' ? 90
+      : appearance?.orientation === 'vertical-up' ? -90 : 0,
   };
 }

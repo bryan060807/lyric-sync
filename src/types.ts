@@ -4,6 +4,7 @@ export interface Lyric {
   startTime: number;
   endTime: number;
   animation: 'fade' | 'slide' | 'bounce';
+  appearance?: LyricAppearance;
 }
 
 export type Resolution = '1080p' | '4K';
@@ -39,6 +40,18 @@ export interface ProjectSettings {
   letterSpacing: number;
   lineHeight: number;
   verticalPosition: number;
+}
+
+export interface LyricAppearance {
+  textStylePreset?: TextStylePreset;
+  fontFamily?: LyricFontFamily;
+  fontSize?: number;
+  fontColor?: string;
+  textWeight?: TextWeight;
+  textAnimation?: TextAnimation;
+  x?: number;
+  y?: number;
+  orientation?: 'horizontal' | 'vertical-down' | 'vertical-up';
 }
 
 export type ExportQuality = 'draft' | 'fast' | 'balanced' | 'max';

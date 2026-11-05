@@ -1,3 +1,4 @@
+import { resolveLyricAppearance } from '../stylePresets';
 import React, { useRef, useEffect } from 'react';
 import { Play, Pause, Upload, Music } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -155,17 +156,7 @@ export function VideoPlayer({
   const activeLyrics = lyrics.filter(
     (l) => currentTime >= l.startTime && currentTime <= l.endTime
   );
-  const lyricFontSize = Math.min(120, Math.max(24, Number(settings.fontSize) || 72));
-  const lyricText = (value: string) => settings.textTransform === 'uppercase' ? value.toUpperCase() : value;
-  const fontWeight = settings.textWeight === 'extrabold' ? 900 : settings.textWeight === 'bold' ? 800 : 500;
-  const glowBlur = Math.round((settings.glowIntensity || 0) * 28);
-  const textShadow = [
-    `${settings.shadowColor} 0 ${settings.shadowOffsetY}px ${settings.shadowBlur}px`,
-    glowBlur > 0 ? `${settings.glowColor} 0 0 ${glowBlur}px` : null,
-    glowBlur > 0 ? `${settings.glowColor} 0 0 ${Math.round(glowBlur * 1.8)}px` : null,
-  ].filter(Boolean).join(', ');
-
-  const animationPropsFor = () => {
+  const animationPropsFor = (settings: ProjectSettings) => {
     switch (settings.textAnimation) {
       case 'slide-up':
         return { initial: { opacity: 0, y: 42 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: -28 }, transition: { duration: 0.34, ease: 'easeOut' } };
@@ -226,42 +217,48 @@ export function VideoPlayer({
               />
             )}
             {/* Lyric Overlay */}
-            <div
-              className="absolute inset-x-0 pointer-events-none flex flex-col items-center px-6 text-center"
-              style={{ top: `${settings.verticalPosition}%`, transform: 'translateY(-50%)' }}
-            >
-              <AnimatePresence mode="wait">
+            <div className="absolute inset-0 pointer-events-none text-center [container-type:size]">
+              <AnimatePresence>
                 {activeLyrics.map((lyric) => {
-                  const animProps = animationPropsFor();
+                  const { settings: style, x, y, rotation } = resolveLyricAppearance(settings, lyric.appearance);
+                  const glowBlur = Math.round(style.glowIntensity * 28);
+                  const textShadow = [
+                    `${style.shadowColor} 0 ${style.shadowOffsetY}px ${style.shadowBlur}px`,
+                    glowBlur > 0 ? `${style.glowColor} 0 0 ${glowBlur}px` : null,
+                    glowBlur > 0 ? `${style.glowColor} 0 0 ${Math.round(glowBlur * 1.8)}px` : null,
+                  ].filter(Boolean).join(', ');
 
                   return (
-                    <motion.div
-                      key={lyric.id}
-                      {...animProps}
-                      className="w-full"
-                    >
-                      <span
-                        className="inline-block max-w-full break-words"
-                        style={{
-                          color: settings.fontColor,
-                          fontFamily: `${settings.fontFamily}, sans-serif`,
-                          fontSize: `clamp(${Math.round(lyricFontSize * 0.52)}px, 5vw, ${lyricFontSize}px)`,
-                          fontWeight,
-                          letterSpacing: `${settings.letterSpacing}px`,
-                          lineHeight: settings.lineHeight,
-                          textShadow,
-                          textTransform: settings.textTransform === 'uppercase' ? 'uppercase' : 'none',
-                          WebkitTextStroke: `${settings.outlineWidth}px ${settings.outlineColor}`,
-                          backgroundColor: settings.backgroundEnabled ? `${settings.backgroundColor}${Math.round(settings.backgroundOpacity * 255).toString(16).padStart(2, '0')}` : 'transparent',
-                          borderRadius: settings.backgroundEnabled ? `${settings.backgroundRadius}px` : undefined,
-                          padding: settings.backgroundEnabled ? '0.16em 0.42em 0.22em' : undefined,
-                          boxDecorationBreak: 'clone',
-                          WebkitBoxDecorationBreak: 'clone',
-                        }}
-                      >
-                        {lyricText(lyric.text)}
-                      </span>
-                    </motion.div>
+                    <div key={lyric.id} className="absolute" style={{
+                      left: `${x}%`,
+                      top: `${y}%`,
+                      width: rotation ? '92cqh' : '92cqw',
+                      transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
+                    }}>
+                      <motion.div {...animationPropsFor(style)}>
+                        <span
+                          className="inline-block max-w-full break-words whitespace-pre-line"
+                          style={{
+                            color: style.fontColor,
+                            fontFamily: `${style.fontFamily}, sans-serif`,
+                            fontSize: `${style.fontSize / 10.8}cqh`,
+                            fontWeight: style.textWeight === 'extrabold' ? 900 : style.textWeight === 'bold' ? 800 : 500,
+                            letterSpacing: `${style.letterSpacing}px`,
+                            lineHeight: style.lineHeight,
+                            textShadow,
+                            textTransform: style.textTransform === 'uppercase' ? 'uppercase' : 'none',
+                            WebkitTextStroke: `${style.outlineWidth}px ${style.outlineColor}`,
+                            backgroundColor: style.backgroundEnabled ? `${style.backgroundColor}${Math.round(style.backgroundOpacity * 255).toString(16).padStart(2, '0')}` : 'transparent',
+                            borderRadius: style.backgroundEnabled ? `${style.backgroundRadius}px` : undefined,
+                            padding: style.backgroundEnabled ? '0.16em 0.42em 0.22em' : undefined,
+                            boxDecorationBreak: 'clone',
+                            WebkitBoxDecorationBreak: 'clone',
+                          }}
+                        >
+                          {lyric.text}
+                        </span>
+                      </motion.div>
+                    </div>
                   );
                 })}
               </AnimatePresence>
