@@ -126,12 +126,18 @@ export function SyncAssistantModal({
     onClose();
   }, [onClose, onPause, onPreviewChange]);
 
+  const adjustReviewTiming = useCallback((nextLyrics: Lyric[]) =>
+    alignmentSummary && timingOffset === 0
+      ? nextLyrics
+      : applyTimingOffset(nextLyrics, timingOffset, duration),
+  [alignmentSummary, duration, timingOffset]);
+
   const commitSyncedLyrics = useCallback((nextLyrics: Lyric[]) => {
-    const adjusted = applyTimingOffset(nextLyrics, timingOffset, duration);
+    const adjusted = adjustReviewTiming(nextLyrics);
     onUpdate(adjusted);
     onPreviewChange?.(null);
     onClose();
-  }, [duration, onClose, onPreviewChange, onUpdate, timingOffset]);
+  }, [adjustReviewTiming, onClose, onPreviewChange, onUpdate]);
 
   const handleAIAlign = async () => {
     if (lyrics.length === 0) {
@@ -168,7 +174,6 @@ export function SyncAssistantModal({
       liveLyricsRef.current = alignedLyrics;
       setTimingOffset(0);
       onPreviewChange?.(alignedLyrics);
-      const alignmentUnit = payload.method === 'srt-lines' ? 'lines' : 'words';
       const isolationNote = payload.isolationUsed
         ? ' Vocal isolation used.'
         : payload.isolationError
@@ -178,7 +183,7 @@ export function SyncAssistantModal({
         ? ` Polished ${payload.cleanupAdjustedLines} line${Number(payload.cleanupAdjustedLines) === 1 ? '' : 's'}.`
         : '';
       setAlignmentSummary(
-        `Matched ${payload.matchedTokens ?? '?'} of ${payload.totalTokens ?? '?'} ${alignmentUnit} with ${payload.method || 'alignment'} (${Math.round((payload.confidence || 0) * 100)}%).${isolationNote}${cleanupNote}${payload.debugId ? ` Debug: ${payload.debugId}.` : ''} Review before applying.`
+        `Matched ${payload.matchedTokens ?? '?'} of ${payload.totalTokens ?? '?'} lyric words with ${payload.method || 'alignment'} (${Math.round((payload.confidence || 0) * 100)}%).${isolationNote}${cleanupNote}${payload.debugId ? ` Debug: ${payload.debugId}.` : ''}${payload.warning ? ` ${payload.warning}` : ''} Review before applying.`
       );
       setMode('review');
     } catch (error) {
@@ -268,13 +273,13 @@ export function SyncAssistantModal({
   useEffect(() => {
     onPreviewChange?.(
       isOpen && mode === 'review'
-        ? applyTimingOffset(liveLyrics, timingOffset, duration)
+        ? adjustReviewTiming(liveLyrics)
         : null
     );
-  }, [duration, isOpen, liveLyrics, mode, onPreviewChange, timingOffset]);
+  }, [adjustReviewTiming, isOpen, liveLyrics, mode, onPreviewChange]);
 
   const adjustedPreviewLyrics = mode === 'review'
-    ? applyTimingOffset(liveLyrics, timingOffset, duration)
+    ? adjustReviewTiming(liveLyrics)
     : liveLyrics;
   const activePreviewLyric = adjustedPreviewLyrics.find(
     lyric => currentTime >= lyric.startTime && currentTime <= lyric.endTime

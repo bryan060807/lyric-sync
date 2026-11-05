@@ -1,3 +1,4 @@
+import { alignLyricBlocks, collectTimedWords, lyricTokens, parseSrtCues } from './lyric-alignment';
 import express from 'express';
 import multer from 'multer';
 import os from 'node:os';
@@ -926,140 +927,6 @@ function resolveWatermarkPath(project: ExportProjectPayload) {
   return WATERMARK_PATH;
 }
 
-interface AlignmentWord {
-  text: string;
-  startTime: number;
-  endTime: number;
-}
-
-function normalizeAlignmentToken(value: string) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9']/g, '')
-    .replace(/^'+|'+$/g, '');
-}
-
-function lyricTokens(text: string) {
-  return String(text || '')
-    .split(/\s+/)
-    .map(normalizeAlignmentToken)
-    .filter(Boolean);
-}
-
-function timedValue(node: Record<string, unknown>, names: string[]) {
-  for (const name of names) {
-    const value = node[name];
-    if (Number.isFinite(Number(value))) {
-      return Number(value);
-    }
-  }
-  return null;
-}
-
-function textValue(node: Record<string, unknown>) {
-  for (const name of ['text', 'word', 'value', 'content', 'label']) {
-    const value = node[name];
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
-  return null;
-}
-
-function collectTimedWords(value: unknown, words: AlignmentWord[] = [], seen = new Set<string>()) {
-  if (!value || typeof value !== 'object') return words;
-  if (Array.isArray(value)) {
-    for (const item of value) collectTimedWords(item, words, seen);
-    return words;
-  }
-
-  const node = value as Record<string, unknown>;
-  const text = textValue(node);
-  const startTime = timedValue(node, ['startTime', 'start', 'begin', 'startSeconds', 'start_time']);
-  const endTime = timedValue(node, ['endTime', 'end', 'stop', 'endSeconds', 'end_time']);
-  if (text && startTime !== null && endTime !== null && endTime > startTime) {
-    const normalized = normalizeAlignmentToken(text);
-    const looksLikeWord = normalized && !String(text).trim().includes('\n') && String(text).trim().split(/\s+/).length === 1;
-    const key = `${normalized}:${startTime.toFixed(3)}:${endTime.toFixed(3)}`;
-    if (looksLikeWord && !seen.has(key)) {
-      seen.add(key);
-      words.push({ text, startTime, endTime });
-    }
-  }
-
-  for (const child of Object.values(node)) collectTimedWords(child, words, seen);
-  return words;
-}
-
-interface AlignmentCue {
-  text: string;
-  startTime: number;
-  endTime: number;
-}
-
-interface AlignmentResult {
-  lyrics: Lyric[];
-  confidence: number;
-  matchedTokens: number;
-  totalTokens: number;
-  lineCount?: number;
-}
-
-function srtTimeToSeconds(value: string) {
-  const match = value.trim().match(/^(\d+):(\d{2}):(\d{2})[,.](\d{3})$/);
-  if (!match) return null;
-  const [, hours, minutes, seconds, millis] = match;
-  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds) + Number(millis) / 1000;
-}
-
-function parseSrtCues(content: string) {
-  return String(content || '')
-    .replace(/\r/g, '')
-    .split(/\n\s*\n/)
-    .map((block): AlignmentCue | null => {
-      const lines = block.split('\n').map((line) => line.trim()).filter(Boolean);
-      const timingLineIndex = lines.findIndex((line) => line.includes('-->'));
-      if (timingLineIndex < 0) return null;
-      const [rawStart, rawEnd] = lines[timingLineIndex].split('-->').map((part) => part.trim());
-      const startTime = srtTimeToSeconds(rawStart || '');
-      const endTime = srtTimeToSeconds((rawEnd || '').split(/\s+/)[0] || '');
-      if (startTime === null || endTime === null || endTime <= startTime) return null;
-      return {
-        startTime,
-        endTime,
-        text: lines.slice(timingLineIndex + 1).join(' ').trim(),
-      };
-    })
-    .filter((cue): cue is AlignmentCue => Boolean(cue));
-}
-
-function buildAlignedLyricsFromCues(lyrics: Lyric[], cues: AlignmentCue[], duration: number) {
-  if (cues.length === 0) {
-    return null;
-  }
-
-  const alignedLyrics = lyrics.map((lyric, index) => {
-    const cue = cues[index];
-    if (!cue) return lyric;
-    const startTime = Math.max(0, cue.startTime);
-    const naturalEnd = Math.max(startTime + 0.1, cue.endTime);
-    return {
-      ...lyric,
-      startTime,
-      endTime: duration > 0 ? Math.min(duration, naturalEnd) : naturalEnd,
-    };
-  });
-
-  const matchedLines = Math.min(lyrics.length, cues.length);
-  return {
-    lyrics: alignedLyrics.sort((a, b) => a.startTime - b.startTime),
-    confidence: lyrics.length > 0 ? matchedLines / lyrics.length : 0,
-    matchedTokens: matchedLines,
-    totalTokens: lyrics.length,
-    lineCount: cues.length,
-  };
-}
-
 function clampSeconds(value: number, min: number, max: number) {
   const safe = Number.isFinite(value) ? value : min;
   return Math.min(max, Math.max(min, safe));
@@ -1121,68 +988,6 @@ function polishAlignedLyrics(lyrics: Lyric[], duration: number) {
   });
 
   return { lyrics: polished, adjustedLines };
-}
-
-function buildAlignedLyricsFromWords(lyrics: Lyric[], words: AlignmentWord[], duration: number) {
-  const sortedWords = words
-    .map((word) => ({ ...word, token: normalizeAlignmentToken(word.text) }))
-    .filter((word) => word.token && Number.isFinite(word.startTime) && Number.isFinite(word.endTime))
-    .sort((a, b) => a.startTime - b.startTime);
-
-  let wordCursor = 0;
-  let totalTokens = 0;
-  let matchedTokens = 0;
-
-  const alignedLyrics = lyrics.map((lyric) => {
-    const tokens = lyricTokens(lyric.text);
-    totalTokens += tokens.length;
-    if (tokens.length === 0 || sortedWords.length === 0) return lyric;
-
-    let firstMatch: typeof sortedWords[number] | null = null;
-    let lastMatch: typeof sortedWords[number] | null = null;
-    let localMatches = 0;
-    let searchFrom = wordCursor;
-
-    for (const token of tokens) {
-      let matchIndex = -1;
-      const searchLimit = Math.min(sortedWords.length, searchFrom + 18);
-      for (let index = searchFrom; index < searchLimit; index += 1) {
-        if (sortedWords[index].token === token) {
-          matchIndex = index;
-          break;
-        }
-      }
-      if (matchIndex === -1) continue;
-      const match = sortedWords[matchIndex];
-      firstMatch ||= match;
-      lastMatch = match;
-      localMatches += 1;
-      searchFrom = matchIndex + 1;
-    }
-
-    matchedTokens += localMatches;
-    const lineConfidence = localMatches / tokens.length;
-    if (!firstMatch || !lastMatch || lineConfidence < 0.35) {
-      return lyric;
-    }
-
-    wordCursor = Math.max(wordCursor, searchFrom);
-    const startTime = Math.max(0, firstMatch.startTime);
-    const naturalEnd = Math.max(startTime + 0.1, lastMatch.endTime);
-    const endTime = duration > 0 ? Math.min(duration, naturalEnd) : naturalEnd;
-    return {
-      ...lyric,
-      startTime,
-      endTime,
-    };
-  });
-
-  return {
-    lyrics: alignedLyrics.sort((a, b) => a.startTime - b.startTime),
-    confidence: totalTokens > 0 ? matchedTokens / totalTokens : 0,
-    matchedTokens,
-    totalTokens,
-  };
 }
 
 function runAlignmentCommand(audioPath: string, transcriptPath: string, jsonPath: string, srtPath: string) {
@@ -1396,29 +1201,37 @@ app.post('/api/align', upload.fields([
 
     const alignmentProcess = await runAlignmentCommand(alignmentInputPath, transcriptPath, jsonPath, srtPath);
     const duration = Number(req.body.duration || '0');
-    const safeDuration = Number.isFinite(duration) ? duration : 0;
+    const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
     const srtContent = await fs.readFile(srtPath, 'utf-8').catch(() => '');
     const cues = parseSrtCues(srtContent);
-    let aligned: AlignmentResult | null = buildAlignedLyricsFromCues(lyrics, cues, safeDuration);
-    let method = 'srt-lines';
-    let wordCount = 0;
-
-    if (!aligned || aligned.confidence < 0.5) {
-      const timeline = JSON.parse(await fs.readFile(jsonPath, 'utf-8'));
-      const words = collectTimedWords(timeline);
-      wordCount = words.length;
-      if (words.length === 0) {
-        throw new Error('AI alignment completed but did not return usable line or word timings.');
-      }
-      aligned = buildAlignedLyricsFromWords(lyrics, words, safeDuration);
-      method = 'json-words-fallback';
+    const words = await fs.readFile(jsonPath, 'utf-8')
+      .then((content) => collectTimedWords(JSON.parse(content)))
+      .catch(() => []);
+    const wordCount = words.length;
+    const byWords = alignLyricBlocks(lyrics, words, safeDuration);
+    const byCues = alignLyricBlocks(lyrics, cues, safeDuration);
+    const useWords = byWords.matchedTokens >= byCues.matchedTokens;
+    const aligned = useWords ? byWords : byCues;
+    const method = useWords ? 'json-word-boundaries' : 'srt-text-boundaries';
+    if (aligned.matchedTokens === 0) {
+      throw new Error('AI Sync could not match any complete lyric blocks. Existing timing was preserved.');
     }
 
-    const cleanup = polishAlignedLyrics(aligned.lyrics, safeDuration);
-    aligned = {
-      ...aligned,
-      lyrics: cleanup.lyrics,
-    };
+    // Avoid changing manual timing or filling gaps across unmatched blocks.
+    let cleanupAdjustedLines = 0;
+    for (let start = 0; start < aligned.lyrics.length;) {
+      if (!aligned.matched[start]) {
+        start++;
+        continue;
+      }
+      let end = start + 1;
+      while (aligned.matched[end]) end++;
+      const cleanup = polishAlignedLyrics(aligned.lyrics.slice(start, end), safeDuration);
+      cleanup.lyrics.forEach((lyric, index) => { aligned.lyrics[start + index] = lyric; });
+      cleanupAdjustedLines += cleanup.adjustedLines;
+      start = end;
+    }
+    const unmatchedBlocks = aligned.matched.filter((matched) => !matched).length;
 
     const debugId = await saveAlignmentDebugRun({
       status: 'success',
@@ -1439,13 +1252,14 @@ app.post('/api/align', upload.fields([
         isolationStdoutTail: isolationProcess?.stdout.slice(-2500) || null,
         isolationStderrTail: isolationProcess?.stderr.slice(-2500) || null,
         cleanupEnabled: ALIGN_CLEANUP_ENABLED,
-        cleanupAdjustedLines: cleanup.adjustedLines,
+        cleanupAdjustedLines,
+        unmatchedBlocks,
         cleanupLineLeadSeconds: clampSeconds(ALIGN_LINE_LEAD_SECONDS, 0, 0.5),
         cleanupLineEndGapSeconds: clampSeconds(ALIGN_LINE_END_GAP_SECONDS, 0, 0.25),
         confidence: Number(aligned.confidence.toFixed(3)),
         matchedTokens: aligned.matchedTokens,
         totalTokens: aligned.totalTokens,
-        lineCount: 'lineCount' in aligned ? aligned.lineCount : cues.length,
+        lineCount: cues.length,
         wordCount,
         stdoutTail: alignmentProcess.stdout.slice(-2500),
         stderrTail: alignmentProcess.stderr.slice(-2500),
@@ -1459,15 +1273,16 @@ app.post('/api/align', upload.fields([
       debugId,
       isolationUsed,
       isolationError,
-      cleanupAdjustedLines: cleanup.adjustedLines,
+      cleanupAdjustedLines,
+      unmatchedBlocks,
       lyrics: aligned.lyrics,
       confidence: Number(aligned.confidence.toFixed(3)),
       matchedTokens: aligned.matchedTokens,
       totalTokens: aligned.totalTokens,
-      lineCount: 'lineCount' in aligned ? aligned.lineCount : cues.length,
+      lineCount: cues.length,
       wordCount,
-      warning: aligned.confidence < 0.7
-        ? 'Low or mixed alignment confidence. Review the timing before applying.'
+      warning: unmatchedBlocks > 0
+        ? `${unmatchedBlocks} lyric block(s) kept their existing timing because no complete match was found.`
         : null,
     });
   } catch (error) {
